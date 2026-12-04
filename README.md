@@ -126,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: shygoly/sqlward@v0.3.2
+      - uses: shygoly/sqlward@v1 # or pin to a specific release tag such as @v0.3.3
         with:
           manifest: target/manifest.json
           catalog: target/catalog.json
