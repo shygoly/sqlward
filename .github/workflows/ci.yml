@@ -98,6 +98,28 @@ jobs:
             if (wrapPkg.dependencies["@szdatatalk/sqlward"] !== wasmPkg.version) throw new Error(`Dependency mismatch: ${wrapPkg.dependencies["@szdatatalk/sqlward"]} vs ${wasmPkg.version}`);
           '
           (cd packages/sqlward && npm pack --dry-run)
+      - name: Run GitHub Action integration tests against built WASM
+        shell: bash
+        run: |
+          SQLWARD_WASM_PATH="$PWD/native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" \
+            node --test scripts/github-action/test/action.test.mjs
+      - name: Dogfood official GitHub Action (uses: ./) against live npm @szdatatalk/sqlward@0.3.2
+        id: dogfood
+        uses: ./
+        with:
+          manifest: packages/glue/test/fixtures/dbt/golden/manifest.json
+          catalog: packages/glue/test/fixtures/dbt/golden/catalog.json
+          comment-pr: "false"
+          sqlward-version: "0.3.2"
+      - name: Verify Dogfood Action outputs
+        shell: bash
+        env:
+          GATE_STATUS: ${{ steps.dogfood.outputs.status }}
+          GATE_SNAPSHOT: ${{ steps.dogfood.outputs.snapshot-id }}
+        run: |
+          echo "Dogfood status=${GATE_STATUS} snapshot=${GATE_SNAPSHOT}"
+          test "${GATE_STATUS}" = "PASS"
+          printf '%s' "${GATE_SNAPSHOT}" | grep -Eq '^sha256:[0-9a-f]{64}$'
 
   security-scan:
     name: Secret scan & zero-Python policy check

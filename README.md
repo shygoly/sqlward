@@ -108,7 +108,39 @@ const decision = sw.evaluatePolicy({
 // decision.decision === "DENY"
 ```
 
-### 3. TypeScript HTTP SDK (`@szdatatalk/sqlward-sdk`) & Glue (`@szdatatalk/sqlward-glue`)
+### 3. Official GitHub Action (PR Lineage Diff & SQL Security Gate)
+
+Add offline dbt blast-radius diffing and M6 SQL security guardrails to any repository — zero database credentials, zero Python setup:
+
+```yaml
+name: SqlWard PR Gate
+on: [pull_request]
+
+permissions:
+  contents: read
+  pull-requests: write # enables sticky PR summary comments
+
+jobs:
+  sqlward:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shygoly/sqlward@v0.3.2
+        with:
+          manifest: target/manifest.json
+          catalog: target/catalog.json
+          # Optional: compare against base branch manifest for downstream blast radius
+          base-manifest: base-target/manifest.json
+          # Optional: scan .sql files with M6 security guardrails
+          sql-paths: sql/
+          dialect: postgres
+          policy-profile: read-only
+```
+
+Key inputs: `manifest`, `catalog`, `run-results`, `base-manifest`, `base-catalog`, `sql-paths`, `dialect`, `policy-profile`, `policy-snapshot`, `fail-on-incomplete`, `fail-on-policy-deny`, `comment-pr`. See [action.yml](action.yml) for all inputs and outputs (`status`, `snapshot-id`, `evidence-id`, `impacted-node-count`, `sql-denied-count`).
+
+### 4. TypeScript HTTP SDK (`@szdatatalk/sqlward-sdk`) & Glue (`@szdatatalk/sqlward-glue`)
 
 ```bash
 cd packages/sdk && npm ci && npm run build && npm test
@@ -128,6 +160,8 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
   and bounded child-process adapter.
 - `contracts/` — versioned JSON Schemas and OpenAPI specification.
 - `docs/architecture/` — architecture baseline and naming ADRs.
+- `action.yml` & `scripts/github-action/` — official Composite GitHub Action
+  (dbt lineage diff, blast-radius PR comments, and M6 SQL security gate).
 - `scripts/generate-sbom.mjs` — zero-dependency CycloneDX 1.5 SBOM generator.
 
 ## Security

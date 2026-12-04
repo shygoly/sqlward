@@ -1,0 +1,173 @@
+name: "SqlWard SQL Lineage & Security Gate"
+author: "SqlWard"
+description: "Offline zero-Python WASM SQL lineage, dbt blast-radius diff, and M6 SQL security guardrail for GitHub PRs."
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  manifest:
+    description: "Path to head dbt manifest.json (optional if scanning SQL files only)."
+    required: false
+    default: ""
+  catalog:
+    description: "Path to head dbt catalog.json (optional, enables catalog-grounded column binding)."
+    required: false
+    default: ""
+  run-results:
+    description: "Path to head dbt run_results.json (optional, adds observed execution status)."
+    required: false
+    default: ""
+  base-manifest:
+    description: "Path to base branch dbt manifest.json for PR lineage diff & blast-radius impact analysis."
+    required: false
+    default: ""
+  base-catalog:
+    description: "Path to base branch dbt catalog.json (optional, used with base-manifest)."
+    required: false
+    default: ""
+  analyze-sql:
+    description: "Run full SQL column-level lineage extraction on dbt compiled SQL (true/false)."
+    required: false
+    default: "true"
+  dbt-batch-size:
+    description: "Number of dbt models per WASM worker batch."
+    required: false
+    default: "50"
+  max-impact-hops:
+    description: "Maximum downstream hops when computing blast-radius impact for changed dbt models."
+    required: false
+    default: "6"
+  sql-paths:
+    description: "Comma- or newline-separated paths/directories containing .sql files to scan with M6 security policy."
+    required: false
+    default: ""
+  dialect:
+    description: "SQL dialect for sql-paths policy scan (postgres, mysql, doris, starrocks, oracle, spark, hive, tsql)."
+    required: false
+    default: "postgres"
+  policy-profile:
+    description: "Built-in M6 policy profile for sql-paths scan (read-only or analysis)."
+    required: false
+    default: "read-only"
+  policy-snapshot:
+    description: "Optional path to a custom M6 PolicySnapshot JSON file (enables strict table/column ACL enforcement)."
+    required: false
+    default: ""
+  require-policy-relations:
+    description: "Fail on POLICY_DENIED_UNRESOLVED_RELATION (defaults to true when policy-snapshot is set, false otherwise)."
+    required: false
+    default: ""
+  fail-on-incomplete:
+    description: "Fail the check when dbt protected_decision_allowed is false (true/false)."
+    required: false
+    default: "false"
+  fail-on-policy-deny:
+    description: "Fail the check when any SQL file triggers M6 DENY or ERROR (true/false)."
+    required: false
+    default: "true"
+  comment-pr:
+    description: "Post or update a sticky summary comment on the pull request (true/false)."
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token used to post PR comments (requires pull-requests: write)."
+    required: false
+    default: "${{ github.token }}"
+  sqlward-version:
+    description: "Version of @szdatatalk/sqlward to install from npm (or 'local' when running inside shygoly/sqlward)."
+    required: false
+    default: "0.3.2"
+  report-path:
+    description: "Output path for the structured JSON gate report."
+    required: false
+    default: "sqlward-gate-report.json"
+
+outputs:
+  status:
+    description: "Overall gate status (PASS or FAIL)."
+    value: ${{ steps.gate.outputs.status }}
+  snapshot-id:
+    description: "Canonical SHA-256 dbt snapshot_id (empty if no manifest provided)."
+    value: ${{ steps.gate.outputs.snapshot-id }}
+  evidence-id:
+    description: "Canonical SHA-256 dbt evidence_id (empty if no manifest provided)."
+    value: ${{ steps.gate.outputs.evidence-id }}
+  protected-decision-allowed:
+    description: "Whether the dbt snapshot passed completeness gating (true/false)."
+    value: ${{ steps.gate.outputs.protected-decision-allowed }}
+  node-count:
+    description: "Total dbt nodes analyzed."
+    value: ${{ steps.gate.outputs.node-count }}
+  inferred-edge-count:
+    description: "Total SQL-inferred column lineage edges extracted."
+    value: ${{ steps.gate.outputs.inferred-edge-count }}
+  impacted-node-count:
+    description: "Total unique downstream dbt nodes impacted by PR changes."
+    value: ${{ steps.gate.outputs.impacted-node-count }}
+  sql-denied-count:
+    description: "Count of SQL files rejected by M6 security policy."
+    value: ${{ steps.gate.outputs.sql-denied-count }}
+  report-path:
+    description: "Path to the generated JSON gate report."
+    value: ${{ steps.gate.outputs.report-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js 22
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: "22"
+
+    - name: Install @szdatatalk/sqlward runtime into isolated temp directory
+      shell: bash
+      env:
+        SQLWARD_VERSION: ${{ inputs.sqlward-version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ "${SQLWARD_VERSION}" = "local" ]; then
+          echo "SQLWARD_MODULE_PATH=${ACTION_PATH}/packages/wasm/index.js" >> "$GITHUB_ENV"
+          exit 0
+        fi
+        if ! printf '%s' "${SQLWARD_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$|^latest$'; then
+          echo "::error::Invalid sqlward-version input: must be semver or 'latest'"
+          exit 1
+        fi
+        RUNTIME_DIR="${RUNNER_TEMP}/sqlward-action-runtime"
+        mkdir -p "${RUNTIME_DIR}"
+        (
+          cd "${RUNTIME_DIR}"
+          if [ ! -f package.json ]; then
+            printf '{"name":"sqlward-action-runtime","private":true,"type":"module"}\n' > package.json
+          fi
+          npm install --no-save --no-audit --no-fund "@szdatatalk/sqlward@${SQLWARD_VERSION}"
+        )
+        echo "SQLWARD_MODULE_PATH=${RUNTIME_DIR}/node_modules/@szdatatalk/sqlward/index.js" >> "$GITHUB_ENV"
+
+    - name: Run SqlWard Offline Lineage & Security Gate
+      id: gate
+      shell: bash
+      env:
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_CATALOG: ${{ inputs.catalog }}
+        INPUT_RUN_RESULTS: ${{ inputs.run-results }}
+        INPUT_BASE_MANIFEST: ${{ inputs.base-manifest }}
+        INPUT_BASE_CATALOG: ${{ inputs.base-catalog }}
+        INPUT_ANALYZE_SQL: ${{ inputs.analyze-sql }}
+        INPUT_DBT_BATCH_SIZE: ${{ inputs.dbt-batch-size }}
+        INPUT_MAX_IMPACT_HOPS: ${{ inputs.max-impact-hops }}
+        INPUT_SQL_PATHS: ${{ inputs.sql-paths }}
+        INPUT_DIALECT: ${{ inputs.dialect }}
+        INPUT_POLICY_PROFILE: ${{ inputs.policy-profile }}
+        INPUT_POLICY_SNAPSHOT: ${{ inputs.policy-snapshot }}
+        INPUT_REQUIRE_POLICY_RELATIONS: ${{ inputs.require-policy-relations }}
+        INPUT_FAIL_ON_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
+        INPUT_FAIL_ON_POLICY_DENY: ${{ inputs.fail-on-policy-deny }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_REPORT_PATH: ${{ inputs.report-path }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: node "${ACTION_PATH}/scripts/github-action/run-gate.mjs"
