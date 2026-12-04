@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lineagekit:contracts:semantic-lineage-extension:v1",
+  "title": "SemanticLineageArtifactV1",
+  "description": "Generic versioned semantic tags, source/target identifiers, mapping release bindings, and polyglot-sql transformation evidence (semantic-lineage-extension/v1). Offline deterministic static analysis; no clinical rule engine and no patient data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "workspace_id",
+    "schema_version",
+    "artifact_id",
+    "artifact_digest",
+    "producer_version",
+    "created_at",
+    "status",
+    "promotion_allowed",
+    "upstream_references",
+    "parser_backend",
+    "parser_backend_version",
+    "mapping_release",
+    "endpoints",
+    "semantic_tags",
+    "transformation_evidence",
+    "diagnostics",
+    "governance_note"
+  ],
+  "properties": {
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "schema_version": {
+      "const": "semantic-lineage-extension/v1"
+    },
+    "artifact_id": {
+      "type": "string",
+      "pattern": "^sem-[0-9a-f]{16}$"
+    },
+    "artifact_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "producer_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": ["OK", "UNKNOWN", "ERROR"]
+    },
+    "promotion_allowed": {
+      "type": "boolean"
+    },
+    "preserved_release_ref": {
+      "anyOf": [
+        { "$ref": "#/$defs/UpstreamArtifactRef" },
+        { "type": "null" }
+      ]
+    },
+    "upstream_references": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/UpstreamArtifactRef" }
+    },
+    "parser_backend": {
+      "const": "polyglot-sql"
+    },
+    "parser_backend_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mapping_release": {
+      "$ref": "#/$defs/MappingReleaseSummary"
+    },
+    "endpoints": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/SemanticEndpoint" }
+    },
+    "semantic_tags": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/SemanticTagBinding" }
+    },
+    "transformation_evidence": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/TransformationEvidence" }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/SemanticDiagnostic" }
+    },
+    "governance_note": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "UpstreamArtifactRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "schema_version", "artifact_digest", "role"],
+      "properties": {
+        "artifact_id": { "type": "string", "minLength": 1 },
+        "schema_version": { "type": "string", "minLength": 1 },
+        "artifact_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["dbt_snapshot", "mapping_release", "tag_catalog", "prior_accepted_release", "external_profile"]
+        }
+      }
+    },
+    "MappingReleaseSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["release_id", "release_version", "release_digest", "rule_count"],
+      "properties": {
+        "release_id": { "type": "string", "minLength": 1 },
+        "release_version": { "type": "string", "minLength": 1 },
+        "release_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "rule_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SemanticEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["identifier", "relation_id", "column_name", "role", "schema_known"],
+      "properties": {
+        "identifier": { "type": "string", "minLength": 1 },
+        "relation_id": { "type": "string", "minLength": 1 },
+        "column_name": { "type": "string", "minLength": 1 },
+        "role": {
+          "type": "string",
+          "enum": ["source", "target", "intermediate"]
+        },
+        "schema_known": { "type": "boolean" }
+      }
+    },
+    "SemanticTagBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tag_id", "tag_namespace", "tag_version", "endpoint_identifier", "binding_source"],
+      "properties": {
+        "tag_id": { "type": "string", "minLength": 1 },
+        "tag_namespace": { "type": "string", "minLength": 1 },
+        "tag_version": { "type": "string", "minLength": 1 },
+        "endpoint_identifier": { "type": "string", "minLength": 1 },
+        "binding_source": {
+          "type": "string",
+          "enum": ["declared", "mapping_rule"]
+        }
+      }
+    },
+    "TransformationEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit_id",
+        "source_identifier",
+        "target_identifier",
+        "dependency_type",
+        "relation_kind",
+        "evidence_status",
+        "sql_hash",
+        "parser_backend",
+        "unknown_reasons"
+      ],
+      "properties": {
+        "unit_id": { "type": "string", "minLength": 1 },
+        "source_identifier": { "type": ["string", "null"] },
+        "target_identifier": { "type": "string", "minLength": 1 },
+        "dependency_type": {
+          "type": "string",
+          "enum": ["DIRECT", "INDIRECT", "UNKNOWN"]
+        },
+        "relation_kind": {
+          "type": "string",
+          "enum": ["COPY", "TRANSFORM", "FILTER", "JOIN", "GROUP_BY", "UNKNOWN"]
+        },
+        "transform_expression": { "type": ["string", "null"] },
+        "evidence_status": {
+          "type": "string",
+          "enum": ["PROVEN", "UNKNOWN"]
+        },
+        "sql_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "parser_backend": {
+          "const": "polyglot-sql"
+        },
+        "mapping_release_id": { "type": ["string", "null"] },
+        "mapping_rule_id": { "type": ["string", "null"] },
+        "unknown_reasons": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "SemanticDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "severity": {
+          "type": "string",
+          "enum": ["INFO", "UNKNOWN", "ERROR"]
+        },
+        "message": { "type": "string", "minLength": 1 },
+        "unit_id": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

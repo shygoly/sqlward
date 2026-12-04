@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lineagekit:contracts:omop-lineage-profile:v1",
+  "title": "OmopLineageProfileArtifactV1",
+  "description": "OMOP CDM 5.4 domain lineage profile over dbt manifest/catalog/run_results and semantic-lineage-extension/v1 (omop-lineage-profile/v1). Strictly separates static inference from observed execution; never fabricates unknown edges, never claims full CDM compliance, and distributes no proprietary vocabulary.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "workspace_id",
+    "schema_version",
+    "artifact_id",
+    "artifact_digest",
+    "producer_version",
+    "created_at",
+    "status",
+    "promotion_allowed",
+    "upstream_references",
+    "domain_profile",
+    "models",
+    "static_inference",
+    "observed_execution",
+    "diagnostics",
+    "non_claims"
+  ],
+  "properties": {
+    "workspace_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "schema_version": { "const": "omop-lineage-profile/v1" },
+    "artifact_id": { "type": "string", "pattern": "^omop-[0-9a-f]{16}$" },
+    "artifact_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "producer_version": { "type": "string", "minLength": 1 },
+    "created_at": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["OK", "UNKNOWN", "ERROR"] },
+    "promotion_allowed": { "type": "boolean" },
+    "preserved_release_ref": {
+      "anyOf": [
+        { "$ref": "#/$defs/UpstreamRef" },
+        { "type": "null" }
+      ]
+    },
+    "upstream_references": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/UpstreamRef" }
+    },
+    "domain_profile": { "$ref": "#/$defs/OmopDomainSummary" },
+    "models": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/OmopModelDescriptor" }
+    },
+    "static_inference": { "$ref": "#/$defs/OmopStaticInference" },
+    "observed_execution": { "$ref": "#/$defs/OmopObservedExecution" },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/OmopDiagnostic" }
+    },
+    "non_claims": { "$ref": "#/$defs/OmopNonClaims" }
+  },
+  "$defs": {
+    "UpstreamRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "schema_version", "artifact_digest", "role"],
+      "properties": {
+        "artifact_id": { "type": "string", "minLength": 1 },
+        "schema_version": { "type": "string", "minLength": 1 },
+        "artifact_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "role": { "type": "string", "minLength": 1 }
+      }
+    },
+    "OmopDomainSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile_id", "profile_version", "cdm_version", "profile_digest", "table_count"],
+      "properties": {
+        "profile_id": { "type": "string", "minLength": 1 },
+        "profile_version": { "type": "string", "minLength": 1 },
+        "cdm_version": { "const": "5.4" },
+        "profile_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "table_count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "OmopModelDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_unique_id", "relation_id", "omop_table", "model_version", "compiled_sql_sha256"],
+      "properties": {
+        "model_unique_id": { "type": "string", "minLength": 1 },
+        "relation_id": { "type": "string", "minLength": 1 },
+        "omop_table": { "type": ["string", "null"] },
+        "model_version": { "type": "string", "minLength": 1 },
+        "compiled_sql_sha256": { "type": ["string", "null"] }
+      }
+    },
+    "OmopFieldEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_unique_id",
+        "model_version",
+        "source_field",
+        "target_field",
+        "omop_table",
+        "omop_field",
+        "dependency_type",
+        "relation_kind",
+        "evidence_status",
+        "unknown_reasons"
+      ],
+      "properties": {
+        "model_unique_id": { "type": "string", "minLength": 1 },
+        "model_version": { "type": "string", "minLength": 1 },
+        "source_field": { "type": ["string", "null"] },
+        "target_field": { "type": "string", "minLength": 1 },
+        "omop_table": { "type": "string", "minLength": 1 },
+        "omop_field": { "type": "string", "minLength": 1 },
+        "dependency_type": { "type": "string", "enum": ["DIRECT", "INDIRECT", "UNKNOWN"] },
+        "relation_kind": { "type": "string", "enum": ["COPY", "TRANSFORM", "FILTER", "JOIN", "GROUP_BY", "UNKNOWN"] },
+        "transform_expression": { "type": ["string", "null"] },
+        "mapping_release_id": { "type": ["string", "null"] },
+        "mapping_version": { "type": ["string", "null"] },
+        "mapping_rule_id": { "type": ["string", "null"] },
+        "evidence_status": { "type": "string", "enum": ["PROVEN", "UNKNOWN"] },
+        "unknown_reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "OmopDeclaredModelEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from_node", "to_node"],
+      "properties": {
+        "from_node": { "type": "string", "minLength": 1 },
+        "to_node": { "type": "string", "minLength": 1 }
+      }
+    },
+    "OmopStaticInference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace", "parser_backend", "declared_model_edges", "field_edges"],
+      "properties": {
+        "namespace": { "const": "static_inference" },
+        "parser_backend": { "const": "polyglot-sql" },
+        "declared_model_edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/OmopDeclaredModelEdge" }
+        },
+        "field_edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/OmopFieldEdge" }
+        }
+      }
+    },
+    "OmopObservedRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node_unique_id", "execution_status", "observation_only"],
+      "properties": {
+        "node_unique_id": { "type": "string", "minLength": 1 },
+        "execution_status": { "type": "string", "minLength": 1 },
+        "execution_time_seconds": { "type": ["number", "null"] },
+        "observation_only": { "const": true }
+      }
+    },
+    "OmopObservedExecution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace", "observation_only", "disclaimer", "runs"],
+      "properties": {
+        "namespace": { "const": "observed_execution" },
+        "observation_only": { "const": true },
+        "disclaimer": { "type": "string", "minLength": 1 },
+        "runs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/OmopObservedRun" }
+        }
+      }
+    },
+    "OmopDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "severity": { "type": "string", "enum": ["INFO", "UNKNOWN", "ERROR"] },
+        "message": { "type": "string", "minLength": 1 },
+        "scope_id": { "type": ["string", "null"] }
+      }
+    },
+    "OmopNonClaims": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "full_cdm_compliance_claimed",
+        "vocabulary_distribution_claimed",
+        "observed_execution_proves_lineage",
+        "patient_data_present"
+      ],
+      "properties": {
+        "full_cdm_compliance_claimed": { "const": false },
+        "vocabulary_distribution_claimed": { "const": false },
+        "observed_execution_proves_lineage": { "const": false },
+        "patient_data_present": { "const": false }
+      }
+    }
+  }
+}

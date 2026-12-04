@@ -1,0 +1,678 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lineagekit:contract:robot-artifact-lineage:v1",
+  "title": "LineageKit Robot Artifact Lineage Adapter Contract (robot-artifact-lineage/v1)",
+  "description": "Opt-in, read-only projection and bounded impact contract for independently versioned RobotDataOps artifact lineage snapshots. Facts remain DataOps-owned; edges record declared or verified provenance only and never assert causal training effect.",
+  "x-contract-version": "robot-artifact-lineage/v1",
+  "x-source-authority": {
+    "authoritative_owner": "robot-dataops",
+    "allowed_source_engines": [
+      "robot-dataops"
+    ],
+    "required_schema_major_version": 1,
+    "adapter_mode": "read-only-projection",
+    "mutations_permitted": false,
+    "sql_execution_permitted": false,
+    "direct_database_access_permitted": false,
+    "causal_proof_claimed": false,
+    "provenance_note": "declared provenance only; not proof of training effect",
+    "freshness_rules": {
+      "default_max_age_seconds": 900,
+      "future_clock_skew_tolerance_seconds": 60,
+      "stale_snapshot_behavior": "downgrade_to_PARTIAL_or_INCONCLUSIVE",
+      "retracted_snapshot_behavior": "downgrade_to_INCONCLUSIVE",
+      "out_of_order_watermark_behavior": "downgrade_to_INCONCLUSIVE"
+    },
+    "missing_edge_policy": "never_fabricate_edges; missing USES_CALIBRATION or required relations MUST emit UNKNOWN or PARTIAL diagnostics"
+  },
+  "x-relation-semantics": {
+    "canonical_dataops_relations": [
+      "GENERATED_BY",
+      "OBSERVED_IN",
+      "DERIVED_FROM",
+      "QC_ASSESSED_BY",
+      "INCLUDED_IN",
+      "TRAINED_ON",
+      "EVALUATED_BY",
+      "MOTIVATED"
+    ],
+    "typed_extension_relations": [
+      "USES_CALIBRATION",
+      "USES_MODEL",
+      "USES_SCENE",
+      "USES_POLICY"
+    ],
+    "dependency_flow": {
+      "GENERATED_BY": "to_is_upstream",
+      "OBSERVED_IN": "from_is_upstream",
+      "DERIVED_FROM": "to_is_upstream",
+      "QC_ASSESSED_BY": "from_is_upstream",
+      "INCLUDED_IN": "from_is_upstream",
+      "TRAINED_ON": "to_is_upstream",
+      "EVALUATED_BY": "from_is_upstream",
+      "MOTIVATED": "from_is_upstream",
+      "USES_CALIBRATION": "to_is_upstream",
+      "USES_MODEL": "to_is_upstream",
+      "USES_SCENE": "to_is_upstream",
+      "USES_POLICY": "to_is_upstream"
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/GraphSnapshot" },
+    { "$ref": "#/$defs/ImpactQuery" },
+    { "$ref": "#/$defs/ImpactResult" },
+    { "$ref": "#/$defs/SnapshotValidationResult" }
+  ],
+  "$defs": {
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lowercase 64-character hexadecimal SHA-256 digest."
+    },
+    "SafeIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$",
+      "description": "Bounded non-executable identifier without control characters, whitespace, or arbitrary network URI schemes."
+    },
+    "SafeEvidenceRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(ev://|urn:|sha256:|dataops:)[A-Za-z0-9._:/@-]{1,248}$",
+      "description": "Opaque immutable evidence reference restricted to non-executable internal schemes."
+    },
+    "IsoTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 64
+    },
+    "ArtifactKind": {
+      "type": "string",
+      "enum": [
+        "Episode",
+        "Stream",
+        "DerivedArtifact",
+        "TransformedArtifact",
+        "QCAssessment",
+        "DatasetRelease",
+        "ModelArtifact",
+        "Checkpoint",
+        "EvaluationRun",
+        "Change",
+        "CalibrationVersion",
+        "SceneAsset",
+        "PolicyAsset",
+        "SqlLineageRef"
+      ]
+    },
+    "ArtifactStatus": {
+      "type": "string",
+      "enum": [
+        "active",
+        "deprecated",
+        "revoked",
+        "retracted",
+        "unknown"
+      ]
+    },
+    "EdgeRelation": {
+      "type": "string",
+      "enum": [
+        "GENERATED_BY",
+        "OBSERVED_IN",
+        "DERIVED_FROM",
+        "QC_ASSESSED_BY",
+        "INCLUDED_IN",
+        "TRAINED_ON",
+        "EVALUATED_BY",
+        "MOTIVATED",
+        "USES_CALIBRATION",
+        "USES_MODEL",
+        "USES_SCENE",
+        "USES_POLICY"
+      ]
+    },
+    "VerificationStatus": {
+      "type": "string",
+      "enum": [
+        "declared",
+        "verified",
+        "unknown"
+      ]
+    },
+    "ArtifactNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "owner_system",
+        "node_id",
+        "kind",
+        "version",
+        "artifact_sha256",
+        "evidence_ref",
+        "rights_scope",
+        "status"
+      ],
+      "properties": {
+        "project_id": { "$ref": "#/$defs/SafeIdentifier" },
+        "owner_system": { "$ref": "#/$defs/SafeIdentifier" },
+        "node_id": { "$ref": "#/$defs/SafeIdentifier" },
+        "kind": { "$ref": "#/$defs/ArtifactKind" },
+        "version": { "$ref": "#/$defs/SafeIdentifier" },
+        "artifact_sha256": { "$ref": "#/$defs/Sha256Hex" },
+        "evidence_ref": { "$ref": "#/$defs/SafeEvidenceRef" },
+        "rights_scope": { "$ref": "#/$defs/SafeIdentifier" },
+        "status": { "$ref": "#/$defs/ArtifactStatus" },
+        "sql_lineage_evidence_ref": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/SafeEvidenceRef" }
+          ],
+          "default": null,
+          "description": "Optional explicit evidence reference linking to an offline SQL lineage artifact; never inferred."
+        }
+      }
+    },
+    "ArtifactEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_ref",
+        "relation",
+        "to_ref",
+        "origin",
+        "actor",
+        "observed_at",
+        "valid_from",
+        "evidence_sha",
+        "verification_status"
+      ],
+      "properties": {
+        "from_ref": { "$ref": "#/$defs/SafeIdentifier" },
+        "relation": { "$ref": "#/$defs/EdgeRelation" },
+        "to_ref": { "$ref": "#/$defs/SafeIdentifier" },
+        "origin": { "$ref": "#/$defs/SafeIdentifier" },
+        "actor": { "$ref": "#/$defs/SafeIdentifier" },
+        "observed_at": { "$ref": "#/$defs/IsoTimestamp" },
+        "valid_from": { "$ref": "#/$defs/IsoTimestamp" },
+        "evidence_sha": { "$ref": "#/$defs/Sha256Hex" },
+        "verification_status": { "$ref": "#/$defs/VerificationStatus" },
+        "retracted": {
+          "type": "boolean",
+          "default": false
+        },
+        "event_sequence": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 0 }
+          ],
+          "default": null
+        }
+      }
+    },
+    "AdapterDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Z0-9_]+$"
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["INFO", "WARNING", "INCONCLUSIVE", "ERROR"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "GraphSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "source_engine",
+        "source_project",
+        "snapshot_id",
+        "watermark_revision",
+        "captured_at",
+        "input_digest",
+        "nodes",
+        "edges"
+      ],
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "pattern": "^robot-artifact-lineage/v1(\\.[0-9]+)?$",
+          "description": "Contract major version 1; unknown major versions MUST be rejected."
+        },
+        "source_engine": {
+          "type": "string",
+          "const": "robot-dataops"
+        },
+        "source_project": { "$ref": "#/$defs/SafeIdentifier" },
+        "snapshot_id": { "$ref": "#/$defs/SafeIdentifier" },
+        "watermark_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "previous_watermark_revision": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 0 }
+          ],
+          "default": null
+        },
+        "captured_at": { "$ref": "#/$defs/IsoTimestamp" },
+        "max_age_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 86400,
+          "default": 900
+        },
+        "snapshot_status": {
+          "type": "string",
+          "enum": ["active", "stale", "retracted", "superseded"],
+          "default": "active"
+        },
+        "input_digest": { "$ref": "#/$defs/Sha256Hex" },
+        "nodes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArtifactNode" }
+        },
+        "edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArtifactEdge" }
+        },
+        "omitted_count": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "unverified_count": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "missing_reference_diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AdapterDiagnostic" },
+          "default": []
+        }
+      }
+    },
+    "ImpactQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root_refs",
+        "direction",
+        "authorized_project_id",
+        "allowed_rights_scopes"
+      ],
+      "properties": {
+        "root_refs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/SafeIdentifier" }
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["ancestors", "descendants"]
+        },
+        "edge_allowlist": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/EdgeRelation" }
+            }
+          ],
+          "default": null
+        },
+        "required_relations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EdgeRelation" },
+          "default": []
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 16
+        },
+        "max_nodes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "default": 1000
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 16777216,
+          "default": 2097152
+        },
+        "max_time_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000,
+          "default": 2000
+        },
+        "snapshot_id": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/SafeIdentifier" }
+          ],
+          "default": null
+        },
+        "expected_min_revision": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 0 }
+          ],
+          "default": null
+        },
+        "authorized_project_id": { "$ref": "#/$defs/SafeIdentifier" },
+        "allowed_rights_scopes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SafeIdentifier" }
+        },
+        "as_of": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/IsoTimestamp" }
+          ],
+          "default": null
+        }
+      }
+    },
+    "SnapshotFreshnessInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "cached"],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["fresh", "stale", "retracted", "out_of_order", "unknown"]
+        },
+        "age_seconds": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "number" }
+          ],
+          "default": null
+        },
+        "max_age_seconds": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "number" }
+          ],
+          "default": null
+        },
+        "cached": { "type": "boolean" },
+        "cache_ttl_seconds": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "number" }
+          ],
+          "default": null
+        },
+        "cache_revision": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 0 }
+          ],
+          "default": null
+        }
+      }
+    },
+    "ImpactPathEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_ref",
+        "relation",
+        "to_ref",
+        "verification_status",
+        "evidence_sha",
+        "origin",
+        "observed_at"
+      ],
+      "properties": {
+        "from_ref": { "$ref": "#/$defs/SafeIdentifier" },
+        "relation": { "$ref": "#/$defs/EdgeRelation" },
+        "to_ref": { "$ref": "#/$defs/SafeIdentifier" },
+        "verification_status": { "$ref": "#/$defs/VerificationStatus" },
+        "evidence_sha": { "$ref": "#/$defs/Sha256Hex" },
+        "origin": { "$ref": "#/$defs/SafeIdentifier" },
+        "observed_at": { "$ref": "#/$defs/IsoTimestamp" }
+      }
+    },
+    "ImpactPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root_ref", "terminal_ref", "hop_count", "nodes", "edges", "truncated"],
+      "properties": {
+        "root_ref": { "$ref": "#/$defs/SafeIdentifier" },
+        "terminal_ref": { "$ref": "#/$defs/SafeIdentifier" },
+        "hop_count": { "type": "integer", "minimum": 0 },
+        "nodes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SafeIdentifier" }
+        },
+        "edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ImpactPathEdge" }
+        },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "UnknownEdgeRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "relation", "scope", "note"],
+      "properties": {
+        "reason": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "relation": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/EdgeRelation" }
+          ]
+        },
+        "scope": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
+    "AffectedSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "episodes",
+        "datasets",
+        "models",
+        "checkpoints",
+        "evaluations",
+        "changes",
+        "other",
+        "total_visible_nodes"
+      ],
+      "properties": {
+        "episodes": { "type": "array", "items": { "$ref": "#/$defs/SafeIdentifier" } },
+        "datasets": { "type": "array", "items": { "$ref": "#/$defs/SafeIdentifier" } },
+        "models": { "type": "array", "items": { "$ref": "#/$defs/SafeIdentifier" } },
+        "checkpoints": { "type": "array", "items": { "$ref": "#/$defs/SafeIdentifier" } },
+        "evaluations": { "type": "array", "items": { "$ref": "#/$defs/SafeIdentifier" } },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/SafeIdentifier" } },
+        "other": { "type": "array", "items": { "$ref": "#/$defs/SafeIdentifier" } },
+        "total_visible_nodes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SnapshotValidationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "valid",
+        "status",
+        "snapshot_id",
+        "source_engine",
+        "source_project",
+        "watermark_revision",
+        "captured_at",
+        "source_snapshot_hash",
+        "freshness",
+        "node_count",
+        "edge_count",
+        "verification_counts",
+        "diagnostics",
+        "causalProofClaimed",
+        "provenanceNote"
+      ],
+      "properties": {
+        "contractVersion": { "type": "string", "const": "robot-artifact-lineage/v1" },
+        "valid": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["OK", "PARTIAL", "INCONCLUSIVE", "BLOCKED"]
+        },
+        "snapshot_id": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/SafeIdentifier" }] },
+        "source_engine": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/SafeIdentifier" }] },
+        "source_project": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/SafeIdentifier" }] },
+        "watermark_revision": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }] },
+        "captured_at": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/IsoTimestamp" }] },
+        "source_snapshot_hash": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/Sha256Hex" }] },
+        "freshness": { "$ref": "#/$defs/SnapshotFreshnessInfo" },
+        "node_count": { "type": "integer", "minimum": 0 },
+        "edge_count": { "type": "integer", "minimum": 0 },
+        "verification_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["verified", "declared", "unknown"],
+          "properties": {
+            "verified": { "type": "integer", "minimum": 0 },
+            "declared": { "type": "integer", "minimum": 0 },
+            "unknown": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AdapterDiagnostic" }
+        },
+        "causalProofClaimed": { "const": false },
+        "provenanceNote": { "const": "declared provenance only; not proof of training effect" }
+      }
+    },
+    "ImpactResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "status",
+        "snapshot_id",
+        "source_snapshot_hash",
+        "source_engine",
+        "watermark_revision",
+        "captured_at",
+        "freshness",
+        "direction",
+        "root_refs",
+        "paths",
+        "affected_nodes",
+        "affected_by_kind",
+        "affected_summary",
+        "verification_counts",
+        "evidence_refs",
+        "unknown_edges",
+        "redacted_node_count",
+        "redacted_edge_count",
+        "truncated",
+        "truncation_reason",
+        "cycle_detected",
+        "diagnostics",
+        "causalProofClaimed",
+        "provenanceNote"
+      ],
+      "properties": {
+        "contractVersion": { "type": "string", "const": "robot-artifact-lineage/v1" },
+        "status": {
+          "type": "string",
+          "enum": ["OK", "PARTIAL", "INCONCLUSIVE", "UNKNOWN", "BLOCKED"]
+        },
+        "snapshot_id": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/SafeIdentifier" }] },
+        "source_snapshot_hash": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/Sha256Hex" }] },
+        "source_engine": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/SafeIdentifier" }] },
+        "watermark_revision": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }] },
+        "captured_at": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/IsoTimestamp" }] },
+        "freshness": { "$ref": "#/$defs/SnapshotFreshnessInfo" },
+        "direction": { "oneOf": [{ "type": "null" }, { "type": "string", "enum": ["ancestors", "descendants"] }] },
+        "root_refs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SafeIdentifier" }
+        },
+        "paths": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ImpactPath" }
+        },
+        "affected_nodes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArtifactNode" }
+        },
+        "affected_by_kind": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/SafeIdentifier" }
+          }
+        },
+        "affected_summary": { "$ref": "#/$defs/AffectedSummary" },
+        "verification_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["verified", "declared", "unknown"],
+          "properties": {
+            "verified": { "type": "integer", "minimum": 0 },
+            "declared": { "type": "integer", "minimum": 0 },
+            "unknown": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "unknown_edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UnknownEdgeRecord" }
+        },
+        "redacted_node_count": { "type": "integer", "minimum": 0 },
+        "redacted_edge_count": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "truncation_reason": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[A-Z0-9_]+$" }
+          ]
+        },
+        "cycle_detected": { "type": "boolean" },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AdapterDiagnostic" }
+        },
+        "causalProofClaimed": { "const": false },
+        "provenanceNote": { "const": "declared provenance only; not proof of training effect" }
+      }
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "fixtureSuiteVersion": "1.0.0",
+  "provenance": "synthetic-lab-mapping-and-model-release-diff-zero-phi",
+  "workspace_id": "ws-omop-synth",
+  "created_at": "2026-01-17T00:00:00Z",
+  "base_model_release": {
+    "release_id": "modrel-omop-cdm",
+    "release_version": "2026.01.0",
+    "models": [
+      { "model_unique_id": "model.omop_synth.person.v1", "model_version": "1", "sql_sha256": "1111111111111111111111111111111111111111111111111111111111111111" },
+      { "model_unique_id": "model.omop_synth.visit_occurrence.v1", "model_version": "1", "sql_sha256": "2222222222222222222222222222222222222222222222222222222222222222" },
+      { "model_unique_id": "model.omop_synth.measurement.v2", "model_version": "2", "sql_sha256": "3333333333333333333333333333333333333333333333333333333333333333" },
+      { "model_unique_id": "model.omop_synth.cohort_lab_summary.v1", "model_version": "1", "sql_sha256": "4444444444444444444444444444444444444444444444444444444444444444" }
+    ]
+  },
+  "head_model_release": {
+    "release_id": "modrel-omop-cdm",
+    "release_version": "2026.02.0",
+    "models": [
+      { "model_unique_id": "model.omop_synth.person.v1", "model_version": "1", "sql_sha256": "1111111111111111111111111111111111111111111111111111111111111111" },
+      { "model_unique_id": "model.omop_synth.visit_occurrence.v1", "model_version": "1", "sql_sha256": "2222222222222222222222222222222222222222222222222222222222222222" },
+      { "model_unique_id": "model.omop_synth.measurement.v2", "model_version": "2.1", "sql_sha256": "3333333333333333333333333333333333333333333333333333333333333333" },
+      { "model_unique_id": "model.omop_synth.cohort_lab_summary.v1", "model_version": "1", "sql_sha256": "4444444444444444444444444444444444444444444444444444444444444444" }
+    ]
+  },
+  "head_mapping_release_override": {
+    "release_id": "maprel-omop-lab",
+    "release_version": "2026.02.0",
+    "modified_rule_id": "rule-lab-concept",
+    "modified_rule_version": "2.0.0"
+  },
+  "downstream_topology": {
+    "model_edges": [
+      {
+        "from_model_id": "model.omop_synth.measurement.v2",
+        "to_model_id": "model.omop_synth.cohort_lab_summary.v1",
+        "propagated_fields": [
+          {
+            "from_field": "omop_cdm.measurement.measurement_concept_id",
+            "to_field": "omop_mart.cohort_lab_summary.measurement_concept_id"
+          }
+        ]
+      }
+    ],
+    "quality_checks": [
+      {
+        "check_id": "test.omop_synth.accepted_values_measurement_concept_id",
+        "target_model_id": "model.omop_synth.measurement.v2",
+        "target_field": "omop_cdm.measurement.measurement_concept_id",
+        "evidence_known": true
+      },
+      {
+        "check_id": "test.omop_synth.not_null_cohort_lab_summary_concept_id",
+        "target_model_id": "model.omop_synth.cohort_lab_summary.v1",
+        "target_field": "omop_mart.cohort_lab_summary.measurement_concept_id",
+        "evidence_known": true
+      }
+    ],
+    "unknown_consumer_case": {
+      "consumer_id": "exposure.omop_synth.ungrounded_research_extract",
+      "upstream_model_id": "model.omop_synth.measurement.v2",
+      "reason": "UNGROUNDED_EXTERNAL_CONSUMER_SQL"
+    }
+  },
+  "negatives": {
+    "unauthorized_workspace": "ws-untrusted",
+    "unsupported_schema_version": "mapping-impact-analysis/v99"
+  }
+}

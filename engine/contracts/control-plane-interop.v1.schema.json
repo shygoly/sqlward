@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lineagekit:contracts:control-plane-interop:v1",
+  "title": "LineageKit Optional Control-Plane Interoperability Contract v1",
+  "description": "Generic, optional, offline interoperability contract (control-plane-interop/v1) for LineageKit. Enterprise tenant administration, billing/metering, centralized policy management, and commercial product features belong to DataGovernance (see docs/architecture/guardrail-change-graph.md). Core LineageKit SQL lineage parsing runs 100% offline with zero registration, zero network calls, and zero commercial dependency; optional adapter failures must be isolated and never disable or degrade community parsing.",
+  "x-contract-version": "control-plane-interop/v1",
+  "x-ownership-boundary": "generic-optional-offline-interop-only",
+  "oneOf": [
+    { "$ref": "#/$defs/EntitlementToken" },
+    { "$ref": "#/$defs/OptInUsageEvent" },
+    { "$ref": "#/$defs/AdapterHealthStatus" },
+    { "$ref": "#/$defs/EntitlementVerificationResult" }
+  ],
+  "$defs": {
+    "EntitlementToken": {
+      "type": "object",
+      "title": "EntitlementToken",
+      "description": "Signed offline local verification envelope using standard-library HMAC-SHA256 over canonical JSON payload fields (excluding signature). Provides local-integrity offline verification only; not online licensing or production PKI custody. Verification failure must fail closed without affecting community SQL parsing.",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "algorithm",
+        "keyId",
+        "subject",
+        "features",
+        "issuedAt",
+        "expiresAt",
+        "signature"
+      ],
+      "properties": {
+        "contractVersion": {
+          "type": "string",
+          "const": "control-plane-interop/v1",
+          "description": "Pinned interoperability contract version."
+        },
+        "algorithm": {
+          "type": "string",
+          "const": "HMAC-SHA256",
+          "description": "Local offline symmetric integrity algorithm (stdlib hmac + hashlib.sha256)."
+        },
+        "keyId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "Identifier of the locally trusted verification key in EntitlementKeyRegistry."
+        },
+        "subject": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:@/-]{1,128}$",
+          "description": "Opaque bounded subject identifier; never contains raw SQL or credentials."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+          },
+          "maxItems": 64,
+          "uniqueItems": true,
+          "description": "Allowlisted optional feature flags bound by the offline envelope."
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO-8601 UTC timestamp when the token becomes valid."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO-8601 UTC timestamp after which the token is expired (must be > issuedAt)."
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase hex-encoded HMAC-SHA256 digest over canonical JSON of all envelope fields except signature."
+        }
+      }
+    },
+    "OptInUsageEvent": {
+      "type": "object",
+      "title": "OptInUsageEvent",
+      "description": "Strictly sanitized, opt-in-only aggregate telemetry event (Constitution C6). Disabled by default. Raw SQL, SQL fragments, table/column/schema identifiers, tenant secrets, credentials, and unexpected properties are strictly forbidden (additionalProperties: false).",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "eventType",
+        "dialect",
+        "status",
+        "statementCount",
+        "edgeCount",
+        "elapsedMs",
+        "parserVersion",
+        "occurredAt"
+      ],
+      "properties": {
+        "contractVersion": {
+          "type": "string",
+          "const": "control-plane-interop/v1",
+          "description": "Pinned interoperability contract version."
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "parse.completed",
+            "parse.failed",
+            "parse.rejected"
+          ],
+          "description": "Allowlisted coarse event category."
+        },
+        "dialect": {
+          "type": "string",
+          "enum": [
+            "postgres",
+            "mysql",
+            "doris",
+            "starrocks",
+            "oracle",
+            "spark",
+            "hive",
+            "tsql",
+            "unknown"
+          ],
+          "description": "Canonical SQL dialect allowlist or 'unknown'."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "PARTIAL",
+            "INCONCLUSIVE",
+            "ERROR",
+            "LIMIT_EXCEEDED"
+          ],
+          "description": "Sanitized aggregate parse status."
+        },
+        "statementCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Aggregate count of analyzed statements."
+        },
+        "edgeCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Aggregate count of extracted lineage edges."
+        },
+        "elapsedMs": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Non-negative parse duration in milliseconds."
+        },
+        "parserVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([.-][0-9A-Za-z.-]+)?$",
+          "description": "Semantic version of the LineageKit parser."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO-8601 UTC timestamp when the aggregate event was recorded."
+        }
+      }
+    },
+    "AdapterHealthStatus": {
+      "type": "string",
+      "title": "AdapterHealthStatus",
+      "description": "Health and fault-isolation state of an optional control-plane adapter. DISABLED is the default offline no-op mode; ACTIVE indicates a healthy registered optional adapter; DEGRADED_ISOLATED indicates an optional adapter raised an exception, timed out, or returned an invalid value and was isolated without affecting community parsing.",
+      "enum": [
+        "DISABLED",
+        "ACTIVE",
+        "DEGRADED_ISOLATED"
+      ]
+    },
+    "EntitlementVerificationResult": {
+      "type": "object",
+      "title": "EntitlementVerificationResult",
+      "description": "Deterministic fail-closed result of offline local entitlement verification. When verified is false, subject is null and features is empty; reason contains only static sanitized text.",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "verified",
+        "reasonCode",
+        "reason",
+        "keyId",
+        "subject",
+        "features",
+        "assuranceScope"
+      ],
+      "properties": {
+        "contractVersion": {
+          "type": "string",
+          "const": "control-plane-interop/v1"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "reasonCode": {
+          "type": "string",
+          "enum": [
+            "ENTITLEMENT_VERIFIED",
+            "ENTITLEMENT_INPUT_INVALID",
+            "ENTITLEMENT_CONTRACT_UNSUPPORTED",
+            "ENTITLEMENT_ALGORITHM_UNSUPPORTED",
+            "ENTITLEMENT_KEY_UNKNOWN",
+            "ENTITLEMENT_KEY_REVOKED",
+            "ENTITLEMENT_KEY_NOT_ACTIVE",
+            "ENTITLEMENT_SIGNATURE_INVALID",
+            "ENTITLEMENT_EXPIRED",
+            "ENTITLEMENT_NOT_YET_VALID",
+            "ENTITLEMENT_TIME_WINDOW_INVALID"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keyId": {
+          "type": ["string", "null"]
+        },
+        "subject": {
+          "type": ["string", "null"]
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+          },
+          "maxItems": 64
+        },
+        "assuranceScope": {
+          "type": "string",
+          "const": "local-offline-hmac-integrity"
+        }
+      }
+    }
+  }
+}

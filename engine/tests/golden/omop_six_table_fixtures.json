@@ -1,0 +1,294 @@
+{
+  "fixtureSuiteVersion": "1.0.0",
+  "provenance": "synthetic-six-table-omop-cdm54-zero-phi-zero-vocabulary",
+  "workspace_id": "ws-omop-synth",
+  "created_at": "2026-01-16T00:00:00Z",
+  "external_omop_profile": {
+    "schema_version": "omop-domain-contract/v1",
+    "profile_id": "datagovernance.omop54.core",
+    "profile_version": "5.4.1",
+    "cdm_version": "5.4",
+    "tables": {
+      "person": {
+        "required_fields": ["person_id", "gender_concept_id", "year_of_birth"],
+        "optional_fields": []
+      },
+      "visit_occurrence": {
+        "required_fields": ["visit_occurrence_id", "person_id", "visit_concept_id", "visit_start_date"],
+        "optional_fields": []
+      },
+      "measurement": {
+        "required_fields": [
+          "measurement_id",
+          "person_id",
+          "measurement_concept_id",
+          "measurement_date"
+        ],
+        "optional_fields": [
+          "visit_occurrence_id",
+          "value_as_number",
+          "unit_concept_id"
+        ]
+      }
+    }
+  },
+  "mapping_release": {
+    "release_id": "maprel-omop-lab",
+    "release_version": "2026.01.0",
+    "rules": [
+      {
+        "rule_id": "rule-person-gender",
+        "rule_version": "1.0.0",
+        "source_identifier": "ehr_raw.src_patient.sex_code",
+        "target_identifier": "omop_cdm.person.gender_concept_id",
+        "semantic_tags": [
+          { "tag_id": "omop.concept_id", "tag_namespace": "omop.cdm54", "tag_version": "5.4.0" }
+        ]
+      },
+      {
+        "rule_id": "rule-visit-concept",
+        "rule_version": "1.0.0",
+        "source_identifier": "ehr_raw.src_encounter.visit_type_code",
+        "target_identifier": "omop_cdm.visit_occurrence.visit_concept_id",
+        "semantic_tags": [
+          { "tag_id": "omop.concept_id", "tag_namespace": "omop.cdm54", "tag_version": "5.4.0" }
+        ]
+      },
+      {
+        "rule_id": "rule-lab-concept",
+        "rule_version": "1.2.0",
+        "source_identifier": "ehr_raw.src_lab_result.lab_concept_code",
+        "target_identifier": "omop_cdm.measurement.measurement_concept_id",
+        "semantic_tags": [
+          { "tag_id": "omop.measurement_concept", "tag_namespace": "omop.cdm54", "tag_version": "5.4.0" }
+        ]
+      },
+      {
+        "rule_id": "rule-lab-value-cast",
+        "rule_version": "1.2.0",
+        "source_identifier": "ehr_raw.src_lab_result.raw_val",
+        "target_identifier": "omop_cdm.measurement.value_as_number",
+        "semantic_tags": [
+          { "tag_id": "omop.numeric_result", "tag_namespace": "omop.cdm54", "tag_version": "5.4.0" }
+        ]
+      },
+      {
+        "rule_id": "rule-lab-unit",
+        "rule_version": "1.2.0",
+        "source_identifier": "ehr_raw.src_lab_result.unit_concept_code",
+        "target_identifier": "omop_cdm.measurement.unit_concept_id",
+        "semantic_tags": [
+          { "tag_id": "omop.unit_concept", "tag_namespace": "omop.cdm54", "tag_version": "5.4.0" }
+        ]
+      }
+    ]
+  },
+  "dbt_bundle": {
+    "project_id": "proj_omop_synth",
+    "revision": "rev-omop-001",
+    "target_id": "omop_pg",
+    "dialect": "postgres",
+    "manifest": {
+      "metadata": {
+        "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v11.json",
+        "dbt_version": "1.7.0",
+        "generated_at": "2026-01-16T00:00:00Z",
+        "invocation_id": "inv-omop-0001",
+        "project_id": "proj_omop_synth",
+        "project_name": "omop_synth",
+        "target_name": "omop_pg",
+        "adapter_type": "postgres",
+        "quoting": { "database": false, "schema": false, "identifier": false }
+      },
+      "sources": {
+        "source.omop_synth.ehr_raw.src_patient": {
+          "unique_id": "source.omop_synth.ehr_raw.src_patient",
+          "resource_type": "source",
+          "source_name": "ehr_raw",
+          "name": "src_patient",
+          "identifier": "src_patient",
+          "database": null,
+          "schema": "ehr_raw"
+        },
+        "source.omop_synth.ehr_raw.src_encounter": {
+          "unique_id": "source.omop_synth.ehr_raw.src_encounter",
+          "resource_type": "source",
+          "source_name": "ehr_raw",
+          "name": "src_encounter",
+          "identifier": "src_encounter",
+          "database": null,
+          "schema": "ehr_raw"
+        },
+        "source.omop_synth.ehr_raw.src_lab_result": {
+          "unique_id": "source.omop_synth.ehr_raw.src_lab_result",
+          "resource_type": "source",
+          "source_name": "ehr_raw",
+          "name": "src_lab_result",
+          "identifier": "src_lab_result",
+          "database": null,
+          "schema": "ehr_raw"
+        }
+      },
+      "nodes": {
+        "model.omop_synth.person.v1": {
+          "unique_id": "model.omop_synth.person.v1",
+          "resource_type": "model",
+          "name": "person",
+          "alias": "person",
+          "version": 1,
+          "latest_version": 1,
+          "database": null,
+          "schema": "omop_cdm",
+          "original_file_path": "models/omop/person.sql",
+          "config": { "materialized": "table" },
+          "depends_on": { "nodes": ["source.omop_synth.ehr_raw.src_patient"] },
+          "compiled_code": "SELECT pat_id AS person_id, sex_code AS gender_concept_id, birth_yr AS year_of_birth FROM ehr_raw.src_patient"
+        },
+        "model.omop_synth.visit_occurrence.v1": {
+          "unique_id": "model.omop_synth.visit_occurrence.v1",
+          "resource_type": "model",
+          "name": "visit_occurrence",
+          "alias": "visit_occurrence",
+          "version": 1,
+          "latest_version": 1,
+          "database": null,
+          "schema": "omop_cdm",
+          "original_file_path": "models/omop/visit_occurrence.sql",
+          "config": { "materialized": "table" },
+          "depends_on": {
+            "nodes": [
+              "source.omop_synth.ehr_raw.src_encounter",
+              "model.omop_synth.person.v1"
+            ]
+          },
+          "compiled_code": "SELECT e.enc_id AS visit_occurrence_id, p.person_id AS person_id, e.visit_type_code AS visit_concept_id, e.admit_dt AS visit_start_date FROM ehr_raw.src_encounter e JOIN omop_cdm.person p ON e.pat_id = p.person_id"
+        },
+        "model.omop_synth.measurement.v2": {
+          "unique_id": "model.omop_synth.measurement.v2",
+          "resource_type": "model",
+          "name": "measurement",
+          "alias": "measurement",
+          "version": 2,
+          "latest_version": 2,
+          "database": null,
+          "schema": "omop_cdm",
+          "original_file_path": "models/omop/measurement.sql",
+          "config": { "materialized": "table" },
+          "depends_on": {
+            "nodes": [
+              "source.omop_synth.ehr_raw.src_lab_result",
+              "model.omop_synth.person.v1",
+              "model.omop_synth.visit_occurrence.v1"
+            ]
+          },
+          "compiled_code": "SELECT l.lab_id AS measurement_id, p.person_id AS person_id, v.visit_occurrence_id AS visit_occurrence_id, l.lab_concept_code AS measurement_concept_id, CAST(l.raw_val AS NUMERIC) AS value_as_number, l.unit_concept_code AS unit_concept_id, l.collected_dt AS measurement_date FROM ehr_raw.src_lab_result l JOIN omop_cdm.person p ON l.pat_id = p.person_id JOIN omop_cdm.visit_occurrence v ON l.enc_id = v.visit_occurrence_id"
+        },
+        "test.omop_synth.not_null_measurement_value_as_number": {
+          "unique_id": "test.omop_synth.not_null_measurement_value_as_number",
+          "resource_type": "test",
+          "name": "not_null_measurement_value_as_number",
+          "alias": "not_null_measurement_value_as_number",
+          "database": null,
+          "schema": "omop_cdm_test",
+          "original_file_path": "models/omop/schema.yml",
+          "config": { "materialized": "test" },
+          "depends_on": { "nodes": ["model.omop_synth.measurement.v2"] },
+          "compiled_code": "SELECT value_as_number FROM omop_cdm.measurement WHERE value_as_number IS NULL"
+        }
+      }
+    },
+    "catalog": {
+      "metadata": {
+        "dbt_schema_version": "https://schemas.getdbt.com/dbt/catalog/v1.json",
+        "dbt_version": "1.7.0",
+        "generated_at": "2026-01-16T00:00:00Z",
+        "invocation_id": "inv-omop-0001",
+        "project_id": "proj_omop_synth",
+        "target_name": "omop_pg"
+      },
+      "sources": {
+        "source.omop_synth.ehr_raw.src_patient": {
+          "metadata": { "type": "BASE TABLE", "database": null, "schema": "ehr_raw", "name": "src_patient" },
+          "columns": {
+            "pat_id": { "type": "BIGINT", "index": 1, "name": "pat_id" },
+            "sex_code": { "type": "INTEGER", "index": 2, "name": "sex_code" },
+            "birth_yr": { "type": "INTEGER", "index": 3, "name": "birth_yr" }
+          }
+        },
+        "source.omop_synth.ehr_raw.src_encounter": {
+          "metadata": { "type": "BASE TABLE", "database": null, "schema": "ehr_raw", "name": "src_encounter" },
+          "columns": {
+            "enc_id": { "type": "BIGINT", "index": 1, "name": "enc_id" },
+            "pat_id": { "type": "BIGINT", "index": 2, "name": "pat_id" },
+            "visit_type_code": { "type": "INTEGER", "index": 3, "name": "visit_type_code" },
+            "admit_dt": { "type": "DATE", "index": 4, "name": "admit_dt" }
+          }
+        },
+        "source.omop_synth.ehr_raw.src_lab_result": {
+          "metadata": { "type": "BASE TABLE", "database": null, "schema": "ehr_raw", "name": "src_lab_result" },
+          "columns": {
+            "lab_id": { "type": "BIGINT", "index": 1, "name": "lab_id" },
+            "pat_id": { "type": "BIGINT", "index": 2, "name": "pat_id" },
+            "enc_id": { "type": "BIGINT", "index": 3, "name": "enc_id" },
+            "lab_concept_code": { "type": "INTEGER", "index": 4, "name": "lab_concept_code" },
+            "raw_val": { "type": "TEXT", "index": 5, "name": "raw_val" },
+            "unit_concept_code": { "type": "INTEGER", "index": 6, "name": "unit_concept_code" },
+            "collected_dt": { "type": "DATE", "index": 7, "name": "collected_dt" }
+          }
+        }
+      },
+      "nodes": {
+        "model.omop_synth.person.v1": {
+          "metadata": { "type": "BASE TABLE", "database": null, "schema": "omop_cdm", "name": "person" },
+          "columns": {
+            "person_id": { "type": "BIGINT", "index": 1, "name": "person_id" },
+            "gender_concept_id": { "type": "INTEGER", "index": 2, "name": "gender_concept_id" },
+            "year_of_birth": { "type": "INTEGER", "index": 3, "name": "year_of_birth" }
+          }
+        },
+        "model.omop_synth.visit_occurrence.v1": {
+          "metadata": { "type": "BASE TABLE", "database": null, "schema": "omop_cdm", "name": "visit_occurrence" },
+          "columns": {
+            "visit_occurrence_id": { "type": "BIGINT", "index": 1, "name": "visit_occurrence_id" },
+            "person_id": { "type": "BIGINT", "index": 2, "name": "person_id" },
+            "visit_concept_id": { "type": "INTEGER", "index": 3, "name": "visit_concept_id" },
+            "visit_start_date": { "type": "DATE", "index": 4, "name": "visit_start_date" }
+          }
+        },
+        "model.omop_synth.measurement.v2": {
+          "metadata": { "type": "BASE TABLE", "database": null, "schema": "omop_cdm", "name": "measurement" },
+          "columns": {
+            "measurement_id": { "type": "BIGINT", "index": 1, "name": "measurement_id" },
+            "person_id": { "type": "BIGINT", "index": 2, "name": "person_id" },
+            "visit_occurrence_id": { "type": "BIGINT", "index": 3, "name": "visit_occurrence_id" },
+            "measurement_concept_id": { "type": "INTEGER", "index": 4, "name": "measurement_concept_id" },
+            "value_as_number": { "type": "NUMERIC", "index": 5, "name": "value_as_number" },
+            "unit_concept_id": { "type": "INTEGER", "index": 6, "name": "unit_concept_id" },
+            "measurement_date": { "type": "DATE", "index": 7, "name": "measurement_date" }
+          }
+        }
+      }
+    },
+    "run_results": {
+      "metadata": {
+        "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v5.json",
+        "dbt_version": "1.7.0",
+        "generated_at": "2026-01-16T00:00:05Z",
+        "invocation_id": "inv-omop-0001",
+        "project_id": "proj_omop_synth"
+      },
+      "args": { "target": "omop_pg" },
+      "results": [
+        { "unique_id": "model.omop_synth.person.v1", "status": "success", "execution_time": 0.12 },
+        { "unique_id": "model.omop_synth.visit_occurrence.v1", "status": "success", "execution_time": 0.19 },
+        { "unique_id": "model.omop_synth.measurement.v2", "status": "error", "execution_time": 0.04 },
+        { "unique_id": "test.omop_synth.not_null_measurement_value_as_number", "status": "skipped", "execution_time": 0.0 }
+      ]
+    }
+  },
+  "negatives": {
+    "unprovable_measurement_sql": "MERGE INTO omop_cdm.measurement m USING ehr_raw.src_lab_result l ON m.measurement_id = l.lab_id WHEN MATCHED THEN UPDATE SET value_as_number = 0",
+    "unsupported_cdm_version": "5.3",
+    "unauthorized_workspace": "ws-untrusted"
+  }
+}

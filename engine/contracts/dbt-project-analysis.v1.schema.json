@@ -1,0 +1,440 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lineagekit:contracts:dbt-project-analysis:v1",
+  "title": "dbt-project-analysis/v1",
+  "description": "Versioned offline dbt project and artifact analysis contract. Keeps declared DAG, inferred column lineage, and observation-only run results strictly separated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "operation",
+    "status",
+    "snapshot_id",
+    "artifacts",
+    "project_id",
+    "revision",
+    "target_id",
+    "dialect",
+    "identifier_policy",
+    "nodes",
+    "edges",
+    "observed",
+    "completeness",
+    "diagnostics",
+    "evidence_id",
+    "adapter_version",
+    "ir_version",
+    "engine_version",
+    "protected_decision_allowed"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "dbt-project-analysis/v1"
+    },
+    "operation": {
+      "type": "string",
+      "enum": ["analyze", "diff", "impact"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["OK", "INCONCLUSIVE", "ERROR"]
+    },
+    "snapshot_id": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "artifacts": {
+      "type": "array",
+      "description": "Ordered artifact provenance and SHA-256 digests.",
+      "items": {
+        "$ref": "#/$defs/artifactProvenance"
+      }
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dialect": {
+      "type": "string",
+      "minLength": 1
+    },
+    "identifier_policy": {
+      "type": "string"
+    },
+    "nodes": {
+      "type": "array",
+      "description": "Canonically sorted typed dbt nodes (sources, models, seeds, snapshots, tests, exposures, and explicit UNSUPPORTED_RESOURCE entries).",
+      "items": {
+        "$ref": "#/$defs/dbtNode"
+      }
+    },
+    "edges": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["declared", "inferred"],
+      "properties": {
+        "declared": {
+          "type": "array",
+          "description": "Manifest-declared dependency edges (depends_on / parent_map). Not column lineage evidence.",
+          "items": {
+            "$ref": "#/$defs/declaredEdge"
+          }
+        },
+        "inferred": {
+          "type": "array",
+          "description": "Column-level lineage edges inferred strictly from compiled SQL through the typed IR and catalog binding.",
+          "items": {
+            "$ref": "#/$defs/inferredColumnEdge"
+          }
+        }
+      }
+    },
+    "observed": {
+      "$ref": "#/$defs/observedBlock"
+    },
+    "completeness": {
+      "$ref": "#/$defs/completenessBlock"
+    },
+    "diagnostics": {
+      "type": "array",
+      "description": "Sanitized diagnostics with zero raw SQL, owner/email, description, meta, or tag free-text.",
+      "items": {
+        "$ref": "#/$defs/sanitizedDiagnostic"
+      }
+    },
+    "evidence_id": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "adapter_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ir_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "engine_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "protected_decision_allowed": {
+      "type": "boolean",
+      "description": "False when stale/mismatched artifacts, unresolved unknowns, or missing required evidence block protected decisions."
+    },
+    "unsupported_resource_counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "ignored_additive_field_count": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "artifactProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_type",
+        "present",
+        "schema_uri",
+        "schema_major_version",
+        "sha256",
+        "size_bytes",
+        "dbt_version",
+        "invocation_id",
+        "generated_at",
+        "project_id",
+        "target_id",
+        "ignored_additive_fields"
+      ],
+      "properties": {
+        "artifact_type": {
+          "type": "string",
+          "enum": ["catalog", "manifest", "run_results", "sources"]
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "schema_uri": {
+          "type": ["string", "null"]
+        },
+        "schema_major_version": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dbt_version": {
+          "type": ["string", "null"]
+        },
+        "invocation_id": {
+          "type": ["string", "null"]
+        },
+        "generated_at": {
+          "type": ["string", "null"]
+        },
+        "project_id": {
+          "type": ["string", "null"]
+        },
+        "target_id": {
+          "type": ["string", "null"]
+        },
+        "ignored_additive_fields": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "quotingPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["database", "schema", "identifier"],
+      "properties": {
+        "database": { "type": "boolean" },
+        "schema": { "type": "boolean" },
+        "identifier": { "type": "boolean" }
+      }
+    },
+    "relationIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "database",
+        "schema",
+        "identifier",
+        "quoting",
+        "case_policy",
+        "qualified_name"
+      ],
+      "properties": {
+        "database": { "type": ["string", "null"] },
+        "schema": { "type": ["string", "null"] },
+        "identifier": { "type": ["string", "null"] },
+        "quoting": { "$ref": "#/$defs/quotingPolicy" },
+        "case_policy": { "type": "string" },
+        "qualified_name": { "type": ["string", "null"] }
+      }
+    },
+    "dbtNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unique_id",
+        "resource_type",
+        "original_resource_type",
+        "supported",
+        "name",
+        "alias",
+        "version",
+        "latest_version",
+        "materialization",
+        "relation",
+        "depends_on",
+        "source_location",
+        "compiled_sql_sha256",
+        "ephemeral_resolution"
+      ],
+      "properties": {
+        "unique_id": { "type": "string", "minLength": 1 },
+        "resource_type": {
+          "type": "string",
+          "enum": [
+            "source",
+            "model",
+            "seed",
+            "snapshot",
+            "test",
+            "exposure",
+            "UNSUPPORTED_RESOURCE"
+          ]
+        },
+        "original_resource_type": { "type": "string", "minLength": 1 },
+        "supported": { "type": "boolean" },
+        "name": { "type": ["string", "null"] },
+        "alias": { "type": ["string", "null"] },
+        "version": { "type": ["integer", "string", "null"] },
+        "latest_version": { "type": ["integer", "string", "null"] },
+        "materialization": { "type": ["string", "null"] },
+        "relation": {
+          "oneOf": [
+            { "$ref": "#/$defs/relationIdentity" },
+            { "type": "null" }
+          ]
+        },
+        "depends_on": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "source_location": { "type": ["string", "null"] },
+        "compiled_sql_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "ephemeral_resolution": {
+          "type": ["string", "null"],
+          "enum": ["NOT_APPLICABLE", "EPHEMERAL_NODE", "RESOLVED_VIA_CTE", "INCONCLUSIVE", null]
+        }
+      }
+    },
+    "declaredEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace", "from_node", "to_node", "relation", "reason"],
+      "properties": {
+        "namespace": { "const": "declared" },
+        "from_node": { "type": "string", "minLength": 1 },
+        "to_node": { "type": "string", "minLength": 1 },
+        "relation": { "type": "string", "enum": ["DIRECT", "INDIRECT", "UNKNOWN"] },
+        "reason": { "type": "string" }
+      }
+    },
+    "inferredColumnEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "from_node",
+        "from_relation",
+        "from_column",
+        "to_node",
+        "to_relation",
+        "to_column",
+        "relation",
+        "detail",
+        "reason",
+        "masking_applied"
+      ],
+      "properties": {
+        "namespace": { "const": "inferred" },
+        "from_node": { "type": ["string", "null"] },
+        "from_relation": { "type": ["string", "null"] },
+        "from_column": { "type": ["string", "null"] },
+        "to_node": { "type": "string", "minLength": 1 },
+        "to_relation": { "type": ["string", "null"] },
+        "to_column": { "type": "string", "minLength": 1 },
+        "relation": { "type": "string", "enum": ["DIRECT", "INDIRECT", "UNKNOWN"] },
+        "detail": { "type": ["string", "null"] },
+        "reason": { "type": ["string", "null"] },
+        "masking_applied": { "type": "boolean" }
+      }
+    },
+    "observedRunResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "execution_time_seconds", "observation_only"],
+      "properties": {
+        "status": { "type": "string" },
+        "execution_time_seconds": { "type": ["number", "null"] },
+        "observation_only": { "const": true }
+      }
+    },
+    "observedSourceFreshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "max_loaded_at", "snapshotted_at", "observation_only"],
+      "properties": {
+        "status": { "type": "string" },
+        "max_loaded_at": { "type": ["string", "null"] },
+        "snapshotted_at": { "type": ["string", "null"] },
+        "observation_only": { "const": true }
+      }
+    },
+    "observedBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observation_only", "disclaimer", "run_results", "source_freshness"],
+      "properties": {
+        "observation_only": { "const": true },
+        "disclaimer": { "type": "string" },
+        "run_results": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/observedRunResult" }
+        },
+        "source_freshness": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/observedSourceFreshness" }
+        }
+      }
+    },
+    "scopeCompleteness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope_id", "level", "reason"],
+      "properties": {
+        "scope_id": { "type": "string" },
+        "level": {
+          "type": "string",
+          "enum": ["complete", "partial", "inconclusive", "unknown"]
+        },
+        "reason": { "type": ["string", "null"] }
+      }
+    },
+    "completenessBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "overall",
+        "declared_catalog_completeness",
+        "catalog_present",
+        "catalog_freshness",
+        "requires_caller_acceptance",
+        "capability_gaps",
+        "scopes"
+      ],
+      "properties": {
+        "overall": {
+          "type": "string",
+          "enum": ["complete", "partial", "inconclusive", "unknown"]
+        },
+        "declared_catalog_completeness": {
+          "type": "string",
+          "enum": ["complete", "partial", "unknown"]
+        },
+        "catalog_present": { "type": "boolean" },
+        "catalog_freshness": {
+          "type": "string",
+          "enum": ["ABSENT", "SAME_INVOCATION", "DIFFERENT_INVOCATION", "STALE", "UNKNOWN"]
+        },
+        "requires_caller_acceptance": { "type": "boolean" },
+        "capability_gaps": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "scopes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/scopeCompleteness" }
+        }
+      }
+    },
+    "sanitizedDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message", "scope_id"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "severity": { "type": "string", "enum": ["INFO", "INCONCLUSIVE", "ERROR"] },
+        "message": { "type": "string" },
+        "scope_id": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

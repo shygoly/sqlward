@@ -1,0 +1,198 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v11.json",
+    "dbt_version": "1.7.0",
+    "generated_at": "2026-01-15T12:00:00Z",
+    "invocation_id": "inv-golden-0001",
+    "project_id": "proj_golden_001",
+    "project_name": "golden_analytics",
+    "target_name": "prod_pg",
+    "adapter_type": "postgres",
+    "quoting": {
+      "database": false,
+      "schema": false,
+      "identifier": false
+    }
+  },
+  "nodes": {
+    "model.golden_analytics.stg_orders": {
+      "unique_id": "model.golden_analytics.stg_orders",
+      "resource_type": "model",
+      "name": "stg_orders",
+      "alias": "stg_orders",
+      "database": "analytics",
+      "schema": "dw",
+      "original_file_path": "models/staging/stg_orders.sql",
+      "description": "Synthetic staging ephemeral model; SELECT secret FROM hidden_src",
+      "tags": ["DROP TABLE sentinel_tag"],
+      "meta": {"secret_note": "SELECT 1"},
+      "config": {
+        "materialized": "ephemeral"
+      },
+      "depends_on": {
+        "nodes": ["source.golden_analytics.raw.orders"]
+      },
+      "raw_code": "SELECT order_id, customer_id, amount_cents FROM {{ source('raw', 'orders') }} WHERE order_status = 'PAID'",
+      "compiled_code": "SELECT order_id, customer_id, amount_cents FROM analytics.raw.orders WHERE order_status = 'PAID'"
+    },
+    "model.golden_analytics.fct_orders": {
+      "unique_id": "model.golden_analytics.fct_orders",
+      "resource_type": "model",
+      "name": "fct_orders",
+      "alias": "fct_orders",
+      "database": "analytics",
+      "schema": "dw",
+      "original_file_path": "models/marts/fct_orders.sql",
+      "config": {
+        "materialized": "incremental"
+      },
+      "depends_on": {
+        "nodes": [
+          "model.golden_analytics.stg_orders",
+          "source.golden_analytics.raw.customers",
+          "seed.golden_analytics.seed_currency"
+        ]
+      },
+      "raw_code": "SELECT * FROM {{ ref('stg_orders') }}",
+      "compiled_code": "WITH __dbt__cte__stg_orders AS (SELECT order_id, customer_id, amount_cents FROM analytics.raw.orders WHERE order_status = 'PAID') SELECT s.order_id, s.customer_id, s.amount_cents, c.country_code, cur.currency_code FROM __dbt__cte__stg_orders s JOIN analytics.raw.customers c ON s.customer_id = c.customer_id JOIN analytics.ref.seed_currency cur ON c.country_code = cur.country_code"
+    },
+    "model.golden_analytics.mart_revenue.v1": {
+      "unique_id": "model.golden_analytics.mart_revenue.v1",
+      "resource_type": "model",
+      "name": "mart_revenue",
+      "alias": "MartRevenueV1",
+      "version": 1,
+      "latest_version": 2,
+      "database": "analytics",
+      "schema": "dw",
+      "original_file_path": "models/marts/mart_revenue_v1.sql",
+      "quoting": {
+        "database": false,
+        "schema": false,
+        "identifier": true
+      },
+      "config": {
+        "materialized": "view"
+      },
+      "depends_on": {
+        "nodes": ["model.golden_analytics.fct_orders"]
+      },
+      "compiled_code": "SELECT country_code, currency_code, SUM(amount_cents) AS total_cents FROM analytics.dw.fct_orders GROUP BY country_code, currency_code"
+    },
+    "model.golden_analytics.mart_revenue.v2": {
+      "unique_id": "model.golden_analytics.mart_revenue.v2",
+      "resource_type": "model",
+      "name": "mart_revenue",
+      "alias": "mart_revenue",
+      "version": 2,
+      "latest_version": 2,
+      "database": "analytics",
+      "schema": "dw",
+      "original_file_path": "models/marts/mart_revenue_v2.sql",
+      "config": {
+        "materialized": "table"
+      },
+      "depends_on": {
+        "nodes": ["model.golden_analytics.fct_orders"]
+      },
+      "compiled_code": "SELECT country_code, currency_code, SUM(amount_cents) AS total_cents, COUNT(order_id) AS order_count FROM analytics.dw.fct_orders GROUP BY country_code, currency_code"
+    },
+    "seed.golden_analytics.seed_currency": {
+      "unique_id": "seed.golden_analytics.seed_currency",
+      "resource_type": "seed",
+      "name": "seed_currency",
+      "alias": "seed_currency",
+      "database": "analytics",
+      "schema": "ref",
+      "original_file_path": "seeds/seed_currency.csv",
+      "config": {
+        "materialized": "seed"
+      },
+      "depends_on": {
+        "nodes": []
+      }
+    },
+    "snapshot.golden_analytics.snap_customer_tier": {
+      "unique_id": "snapshot.golden_analytics.snap_customer_tier",
+      "resource_type": "snapshot",
+      "name": "snap_customer_tier",
+      "alias": "snap_customer_tier",
+      "database": "analytics",
+      "schema": "snap",
+      "original_file_path": "snapshots/snap_customer_tier.sql",
+      "config": {
+        "materialized": "snapshot"
+      },
+      "depends_on": {
+        "nodes": ["source.golden_analytics.raw.customers"]
+      },
+      "compiled_code": "SELECT customer_id, segment FROM analytics.raw.customers"
+    },
+    "test.golden_analytics.not_null_fct_orders_order_id": {
+      "unique_id": "test.golden_analytics.not_null_fct_orders_order_id",
+      "resource_type": "test",
+      "name": "not_null_fct_orders_order_id",
+      "original_file_path": "models/marts/schema.yml",
+      "depends_on": {
+        "nodes": ["model.golden_analytics.fct_orders"]
+      },
+      "compiled_code": "SELECT order_id FROM analytics.dw.fct_orders WHERE order_id IS NULL"
+    }
+  },
+  "sources": {
+    "source.golden_analytics.raw.orders": {
+      "unique_id": "source.golden_analytics.raw.orders",
+      "resource_type": "source",
+      "name": "orders",
+      "identifier": "orders",
+      "database": "analytics",
+      "schema": "raw",
+      "original_file_path": "models/sources.yml",
+      "depends_on": {
+        "nodes": []
+      }
+    },
+    "source.golden_analytics.raw.customers": {
+      "unique_id": "source.golden_analytics.raw.customers",
+      "resource_type": "source",
+      "name": "customers",
+      "identifier": "customers",
+      "database": "analytics",
+      "schema": "raw",
+      "original_file_path": "models/sources.yml",
+      "depends_on": {
+        "nodes": []
+      }
+    }
+  },
+  "exposures": {
+    "exposure.golden_analytics.exec_revenue_dashboard": {
+      "unique_id": "exposure.golden_analytics.exec_revenue_dashboard",
+      "resource_type": "exposure",
+      "name": "exec_revenue_dashboard",
+      "original_file_path": "models/exposures.yml",
+      "description": "SELECT hidden_pii FROM raw_secret",
+      "depends_on": {
+        "nodes": ["model.golden_analytics.mart_revenue.v2"]
+      }
+    }
+  },
+  "semantic_models": {
+    "semantic_model.golden_analytics.sm_orders": {
+      "unique_id": "semantic_model.golden_analytics.sm_orders",
+      "resource_type": "semantic_model",
+      "name": "sm_orders",
+      "original_file_path": "models/semantic_models.yml",
+      "depends_on": {
+        "nodes": ["model.golden_analytics.fct_orders"]
+      }
+    }
+  },
+  "parent_map": {
+    "model.golden_analytics.fct_orders": [
+      "model.golden_analytics.stg_orders",
+      "source.golden_analytics.raw.customers",
+      "seed.golden_analytics.seed_currency"
+    ]
+  }
+}

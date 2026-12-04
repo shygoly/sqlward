@@ -1,0 +1,72 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/catalog/v1.json",
+    "dbt_version": "1.7.0",
+    "generated_at": "2026-01-15T12:00:00Z",
+    "invocation_id": "inv-golden-0001",
+    "project_id": "proj_golden_001",
+    "target_name": "prod_pg"
+  },
+  "nodes": {
+    "model.golden_analytics.fct_orders": {
+      "metadata": {"type": "BASE TABLE", "database": "analytics", "schema": "dw", "name": "fct_orders"},
+      "columns": {
+        "order_id": {"type": "BIGINT", "index": 1, "name": "order_id"},
+        "customer_id": {"type": "BIGINT", "index": 2, "name": "customer_id"},
+        "amount_cents": {"type": "BIGINT", "index": 3, "name": "amount_cents"},
+        "country_code": {"type": "TEXT", "index": 4, "name": "country_code"},
+        "currency_code": {"type": "TEXT", "index": 5, "name": "currency_code"}
+      }
+    },
+    "model.golden_analytics.mart_revenue.v1": {
+      "metadata": {"type": "VIEW", "database": "analytics", "schema": "dw", "name": "MartRevenueV1"},
+      "columns": {
+        "country_code": {"type": "TEXT", "index": 1, "name": "country_code"},
+        "currency_code": {"type": "TEXT", "index": 2, "name": "currency_code"},
+        "total_cents": {"type": "BIGINT", "index": 3, "name": "total_cents"}
+      }
+    },
+    "model.golden_analytics.mart_revenue.v2": {
+      "metadata": {"type": "BASE TABLE", "database": "analytics", "schema": "dw", "name": "mart_revenue"},
+      "columns": {
+        "country_code": {"type": "TEXT", "index": 1, "name": "country_code"},
+        "currency_code": {"type": "TEXT", "index": 2, "name": "currency_code"},
+        "total_cents": {"type": "BIGINT", "index": 3, "name": "total_cents"},
+        "order_count": {"type": "BIGINT", "index": 4, "name": "order_count"}
+      }
+    },
+    "seed.golden_analytics.seed_currency": {
+      "metadata": {"type": "BASE TABLE", "database": "analytics", "schema": "ref", "name": "seed_currency"},
+      "columns": {
+        "country_code": {"type": "TEXT", "index": 1, "name": "country_code"},
+        "currency_code": {"type": "TEXT", "index": 2, "name": "currency_code"}
+      }
+    },
+    "snapshot.golden_analytics.snap_customer_tier": {
+      "metadata": {"type": "BASE TABLE", "database": "analytics", "schema": "snap", "name": "snap_customer_tier"},
+      "columns": {
+        "customer_id": {"type": "BIGINT", "index": 1, "name": "customer_id"},
+        "segment": {"type": "TEXT", "index": 2, "name": "segment"}
+      }
+    }
+  },
+  "sources": {
+    "source.golden_analytics.raw.orders": {
+      "metadata": {"type": "BASE TABLE", "database": "analytics", "schema": "raw", "name": "orders"},
+      "columns": {
+        "order_id": {"type": "BIGINT", "index": 1, "name": "order_id"},
+        "customer_id": {"type": "BIGINT", "index": 2, "name": "customer_id"},
+        "amount_cents": {"type": "BIGINT", "index": 3, "name": "amount_cents"},
+        "order_status": {"type": "TEXT", "index": 4, "name": "order_status"}
+      }
+    },
+    "source.golden_analytics.raw.customers": {
+      "metadata": {"type": "BASE TABLE", "database": "analytics", "schema": "raw", "name": "customers"},
+      "columns": {
+        "customer_id": {"type": "BIGINT", "index": 1, "name": "customer_id"},
+        "country_code": {"type": "TEXT", "index": 2, "name": "country_code"},
+        "segment": {"type": "TEXT", "index": 3, "name": "segment"}
+      }
+    }
+  }
+}

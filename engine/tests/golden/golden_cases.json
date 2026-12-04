@@ -1,0 +1,452 @@
+[
+  {
+    "id": "g01_pg_copy_and_transform",
+    "dialect": "postgres",
+    "category": "supported",
+    "sql": "INSERT INTO dws.order_summary (user_id, total_amt) SELECT o.user_id, SUM(COALESCE(o.amount, 0)) FROM ods.orders o WHERE o.status = 'PAID' GROUP BY o.user_id",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.orders", "user_id", "dws.order_summary", "user_id", "COPY", false],
+      ["ods.orders", "amount", "dws.order_summary", "total_amt", "TRANSFORM", false]
+    ],
+    "expectedIndirect": [
+      ["ods.orders", "status", "dws.order_summary", "user_id", "FILTER"],
+      ["ods.orders", "status", "dws.order_summary", "total_amt", "FILTER"],
+      ["ods.orders", "user_id", "dws.order_summary", "user_id", "GROUP_BY"],
+      ["ods.orders", "user_id", "dws.order_summary", "total_amt", "GROUP_BY"]
+    ]
+  },
+  {
+    "id": "g02_pg_join_on_indirect",
+    "dialect": "postgres",
+    "category": "supported",
+    "sql": "INSERT INTO dws.order_user (name, amt) SELECT u.name, o.amount FROM ods.orders o JOIN ods.users u ON o.user_id = u.id",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.users", "name", "dws.order_user", "name", "COPY", false],
+      ["ods.orders", "amount", "dws.order_user", "amt", "COPY", false]
+    ],
+    "expectedIndirect": [
+      ["ods.orders", "user_id", "dws.order_user", "name", "JOIN"],
+      ["ods.orders", "user_id", "dws.order_user", "amt", "JOIN"],
+      ["ods.users", "id", "dws.order_user", "name", "JOIN"],
+      ["ods.users", "id", "dws.order_user", "amt", "JOIN"]
+    ]
+  },
+  {
+    "id": "g03_pg_cte_chain_default_schema",
+    "dialect": "postgres",
+    "category": "supported",
+    "defaultSchema": "Public",
+    "sql": "WITH s1 AS (SELECT id, amount * 2 AS dbl FROM orders), s2 AS (SELECT id, dbl + 1 AS adj FROM s1) INSERT INTO summary (a, b) SELECT id, adj FROM s2",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["public.orders", "id", "public.summary", "a", "COPY", false],
+      ["public.orders", "amount", "public.summary", "b", "TRANSFORM", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g04_pg_union_all",
+    "dialect": "postgres",
+    "category": "supported",
+    "sql": "INSERT INTO dws.all_ids (k) SELECT a FROM ods.x UNION ALL SELECT b FROM ods.y",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.x", "a", "dws.all_ids", "k", "COPY", false],
+      ["ods.y", "b", "dws.all_ids", "k", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g05_pg_quoted_mixed_case",
+    "dialect": "postgres",
+    "category": "quoted",
+    "adjudicationNote": "T1-R1 adjudicated: PostgreSQL double-quoted identifiers are case-sensitive; T1 previously lower-cased them erroneously.",
+    "sql": "INSERT INTO \"DWS\".\"OrderTarget\" (\"UserId\", \"NetAmt\") SELECT \"UserID\", \"GrossAmt\" - \"Tax\" FROM \"ODS\".\"RawOrders\"",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ODS.RawOrders", "UserID", "DWS.OrderTarget", "UserId", "COPY", false],
+      ["ODS.RawOrders", "GrossAmt", "DWS.OrderTarget", "NetAmt", "TRANSFORM", false],
+      ["ODS.RawOrders", "Tax", "DWS.OrderTarget", "NetAmt", "TRANSFORM", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g06_pg_star_with_schema",
+    "dialect": "postgres",
+    "category": "supported",
+    "catalogSchema": { "ods.orders": ["id", "user_id", "amount"] },
+    "sql": "INSERT INTO dws.t (a, b, c) SELECT * FROM ods.orders",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.orders", "id", "dws.t", "a", "COPY", false],
+      ["ods.orders", "user_id", "dws.t", "b", "COPY", false],
+      ["ods.orders", "amount", "dws.t", "c", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g07_pg_masking_partial_concat",
+    "dialect": "postgres",
+    "category": "masking",
+    "sql": "INSERT INTO dws.masked (val) SELECT CONCAT(MD5(u.phone), ':', u.city) FROM ods.users u",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.users", "phone", "dws.masked", "val", "TRANSFORM", true],
+      ["ods.users", "city", "dws.masked", "val", "TRANSFORM", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g08_pg_subquery_masking_and_having",
+    "dialect": "postgres",
+    "category": "masking",
+    "sql": "INSERT INTO dws.dept_masked (hp, cnt) SELECT s.hp, COUNT(s.id) FROM (SELECT id, SHA256(phone) AS hp, dept FROM ods.users) s GROUP BY s.hp, s.dept HAVING COUNT(s.id) > 5",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.users", "phone", "dws.dept_masked", "hp", "TRANSFORM", true],
+      ["ods.users", "id", "dws.dept_masked", "cnt", "TRANSFORM", false]
+    ],
+    "expectedIndirect": [
+      ["ods.users", "dept", "dws.dept_masked", "hp", "GROUP_BY"],
+      ["ods.users", "dept", "dws.dept_masked", "cnt", "GROUP_BY"],
+      ["ods.users", "phone", "dws.dept_masked", "hp", "GROUP_BY"],
+      ["ods.users", "phone", "dws.dept_masked", "cnt", "GROUP_BY"],
+      ["ods.users", "id", "dws.dept_masked", "hp", "FILTER"],
+      ["ods.users", "id", "dws.dept_masked", "cnt", "FILTER"]
+    ]
+  },
+  {
+    "id": "g09_mysql_backticks_view",
+    "dialect": "mysql",
+    "category": "dialect",
+    "defaultSchema": "shop",
+    "sql": "CREATE VIEW `v_orders` AS SELECT `id`, `amount` FROM `orders` WHERE `active` = 1",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["shop.orders", "id", "shop.v_orders", "id", "COPY", false],
+      ["shop.orders", "amount", "shop.v_orders", "amount", "COPY", false]
+    ],
+    "expectedIndirect": [
+      ["shop.orders", "active", "shop.v_orders", "id", "FILTER"],
+      ["shop.orders", "active", "shop.v_orders", "amount", "FILTER"]
+    ]
+  },
+  {
+    "id": "g10_doris_ctas",
+    "dialect": "doris",
+    "category": "dialect",
+    "sql": "CREATE TABLE dws.doris_agg AS SELECT k, SUM(v) AS total_v FROM ods.doris_src WHERE dt = '2026-11-28' GROUP BY k",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.doris_src", "k", "dws.doris_agg", "k", "COPY", false],
+      ["ods.doris_src", "v", "dws.doris_agg", "total_v", "TRANSFORM", false]
+    ],
+    "expectedIndirect": [
+      ["ods.doris_src", "dt", "dws.doris_agg", "k", "FILTER"],
+      ["ods.doris_src", "dt", "dws.doris_agg", "total_v", "FILTER"],
+      ["ods.doris_src", "k", "dws.doris_agg", "k", "GROUP_BY"],
+      ["ods.doris_src", "k", "dws.doris_agg", "total_v", "GROUP_BY"]
+    ]
+  },
+  {
+    "id": "g11_starrocks_insert",
+    "dialect": "starrocks",
+    "category": "dialect",
+    "sql": "INSERT INTO dws.sr_t (a, b) SELECT x, COALESCE(y, 0) FROM ods.sr_s WHERE z > 10",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.sr_s", "x", "dws.sr_t", "a", "COPY", false],
+      ["ods.sr_s", "y", "dws.sr_t", "b", "TRANSFORM", false]
+    ],
+    "expectedIndirect": [
+      ["ods.sr_s", "z", "dws.sr_t", "a", "FILTER"],
+      ["ods.sr_s", "z", "dws.sr_t", "b", "FILTER"]
+    ]
+  },
+  {
+    "id": "g12_oracle_uppercase_star",
+    "dialect": "oracle",
+    "category": "dialect",
+    "catalogSchema": { "ods.orders": ["ID", "AMT"] },
+    "sql": "INSERT INTO DWS.T (A, B) SELECT * FROM ODS.ORDERS",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.orders", "id", "dws.t", "a", "COPY", false],
+      ["ods.orders", "amt", "dws.t", "b", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g13_spark_ctas_mask",
+    "dialect": "spark",
+    "category": "dialect",
+    "sql": "CREATE TABLE dws.sp_users AS SELECT id, MASK_PHONE(phone) AS m_phone FROM ods.sp_raw",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.sp_raw", "id", "dws.sp_users", "id", "COPY", false],
+      ["ods.sp_raw", "phone", "dws.sp_users", "m_phone", "TRANSFORM", true]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g14_hive_insert_overwrite",
+    "dialect": "hive",
+    "category": "dialect",
+    "catalogSchema": { "dws.hv_t": ["p", "city"] },
+    "sql": "INSERT OVERWRITE TABLE dws.hv_t SELECT MD5(phone) AS p, city FROM ods.hv_users",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.hv_users", "phone", "dws.hv_t", "p", "TRANSFORM", true],
+      ["ods.hv_users", "city", "dws.hv_t", "city", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g15_tsql_brackets_insert_select",
+    "dialect": "tsql",
+    "category": "dialect",
+    "sql": "INSERT INTO [dws].[OrderFact] ([OrderId], [GrossAmt]) SELECT [o].[id], [o].[qty] * [o].[price] FROM [ods].[Orders] AS [o] WHERE [o].[status] = 'OPEN'",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.orders", "id", "dws.orderfact", "orderid", "COPY", false],
+      ["ods.orders", "qty", "dws.orderfact", "grossamt", "TRANSFORM", false],
+      ["ods.orders", "price", "dws.orderfact", "grossamt", "TRANSFORM", false]
+    ],
+    "expectedIndirect": [
+      ["ods.orders", "status", "dws.orderfact", "orderid", "FILTER"],
+      ["ods.orders", "status", "dws.orderfact", "grossamt", "FILTER"]
+    ]
+  },
+  {
+    "id": "g16_tsql_create_view_default_schema",
+    "dialect": "tsql",
+    "category": "dialect",
+    "defaultSchema": "dbo",
+    "sql": "CREATE VIEW [v_customers] AS SELECT [c].[id], [c].[region] FROM [customers] [c] WHERE [c].[deleted] = 0",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["dbo.customers", "id", "dbo.v_customers", "id", "COPY", false],
+      ["dbo.customers", "region", "dbo.v_customers", "region", "COPY", false]
+    ],
+    "expectedIndirect": [
+      ["dbo.customers", "deleted", "dbo.v_customers", "id", "FILTER"],
+      ["dbo.customers", "deleted", "dbo.v_customers", "region", "FILTER"]
+    ]
+  },
+  {
+    "id": "g17_multi_statement_both_ok",
+    "dialect": "postgres",
+    "category": "multi_statement",
+    "sql": "INSERT INTO dws.a (x) SELECT p FROM ods.s; INSERT INTO dws.b (y) SELECT q FROM ods.s",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.s", "p", "dws.a", "x", "COPY", false],
+      ["ods.s", "q", "dws.b", "y", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g18_inconclusive_star_missing_schema",
+    "dialect": "postgres",
+    "category": "inconclusive",
+    "sql": "INSERT INTO dws.t SELECT * FROM ods.orders",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["STAR_WITHOUT_SCHEMA"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g19_inconclusive_positional_insert_no_target_schema",
+    "dialect": "postgres",
+    "category": "inconclusive",
+    "sql": "INSERT INTO dws.t SELECT x, y FROM ods.s",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["TARGET_COLUMNS_UNKNOWN"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g20_inconclusive_ambiguous_join_column",
+    "dialect": "postgres",
+    "category": "inconclusive",
+    "sql": "INSERT INTO dws.t (a) SELECT x FROM ods.s JOIN ods.u ON s.id = u.id",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["UNRESOLVED_COLUMN"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g21_inconclusive_dynamic_placeholder",
+    "dialect": "hive",
+    "category": "inconclusive",
+    "sql": "INSERT OVERWRITE TABLE dws.t SELECT a FROM ods.s WHERE dt = '${bizdate}'",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["DYNAMIC_SQL"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g22_inconclusive_merge_unsupported",
+    "dialect": "postgres",
+    "category": "unsupported",
+    "sql": "MERGE INTO dws.t USING ods.s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["UNSUPPORTED_STATEMENT"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g23_inconclusive_update_unsupported",
+    "dialect": "mysql",
+    "category": "unsupported",
+    "sql": "UPDATE dws.t SET a = 1 WHERE id = 2",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["UNSUPPORTED_STATEMENT"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g24_multi_statement_partial_inconclusive",
+    "dialect": "postgres",
+    "category": "multi_statement",
+    "sql": "INSERT INTO dws.a (x) SELECT p FROM ods.s; INSERT INTO dws.b SELECT * FROM ods.s",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["STAR_WITHOUT_SCHEMA"],
+    "expectedDirect": [
+      ["ods.s", "p", "dws.a", "x", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g25_error_syntax_failure",
+    "dialect": "postgres",
+    "category": "error",
+    "sql": "INSERT INTO SELECT FROM WHERE (",
+    "expectedStatus": "ERROR",
+    "expectedDiagnosticCodes": ["PARSE_ERROR"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g26_standalone_select_no_lineage",
+    "dialect": "postgres",
+    "category": "unsupported",
+    "sql": "SELECT id, amount FROM ods.orders",
+    "expectedStatus": "OK",
+    "expectedDiagnosticCodes": ["NO_LINEAGE"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g27_r1_pg_distinct_quoted_vs_unquoted_columns",
+    "dialect": "postgres",
+    "category": "r1_identifier",
+    "sql": "INSERT INTO \"DWS\".\"Target\" (\"UserId\", \"userid\") SELECT \"UserId\", UserId FROM \"ODS\".\"Source\"",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ODS.Source", "UserId", "DWS.Target", "UserId", "COPY", false],
+      ["ODS.Source", "userid", "DWS.Target", "userid", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g28_r1_pg_quoted_cte_and_alias",
+    "dialect": "postgres",
+    "category": "r1_identifier",
+    "sql": "WITH \"MixedCte\" AS (SELECT \"Amt\", amt FROM \"ODS\".\"Ledger\") INSERT INTO dws.out (c1, c2) SELECT \"Amt\", amt FROM \"MixedCte\"",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ODS.Ledger", "Amt", "dws.out", "c1", "COPY", false],
+      ["ODS.Ledger", "amt", "dws.out", "c2", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g29_r1_pg_case_sensitive_catalog_star",
+    "dialect": "postgres",
+    "category": "r1_identifier",
+    "catalogSchema": { "ODS.\"Items\"": ["\"ItemId\"", "\"itemid\""] },
+    "sql": "INSERT INTO dws.t (c1, c2) SELECT * FROM \"ODS\".\"Items\"",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ODS.Items", "ItemId", "dws.t", "c1", "COPY", false],
+      ["ODS.Items", "itemid", "dws.t", "c2", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g30_r1_oracle_quoted_lower_vs_unquoted_upper",
+    "dialect": "oracle",
+    "category": "r1_identifier",
+    "sql": "INSERT INTO DWS.T (\"id\", \"ID\") SELECT \"id\", id FROM ODS.S",
+    "expectedStatus": "OK",
+    "expectedDirect": [
+      ["ods.s", "id", "dws.t", "id", "COPY", false],
+      ["ods.s", "ID", "dws.t", "ID", "COPY", false]
+    ],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g31_r1_mysql_table_case_collision_inconclusive",
+    "dialect": "mysql",
+    "category": "r1_identifier",
+    "sql": "INSERT INTO `dws`.`t` (`a`, `b`) SELECT `x`, `y` FROM `ods`.`Orders` JOIN `ods`.`orders` ON `Orders`.`id` = `orders`.`id`",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["DIALECT_SETTING_REQUIRED"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g32_r1_doris_table_case_collision_inconclusive",
+    "dialect": "doris",
+    "category": "r1_identifier",
+    "sql": "INSERT INTO `dws`.`t` (`a`, `b`) SELECT `x`, `y` FROM `ods`.`Orders` JOIN `ods`.`orders` ON `Orders`.`id` = `orders`.`id`",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["DIALECT_SETTING_REQUIRED"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g33_r1_starrocks_table_case_collision_inconclusive",
+    "dialect": "starrocks",
+    "category": "r1_identifier",
+    "sql": "INSERT INTO `dws`.`t` (`a`, `b`) SELECT `x`, `y` FROM `ods`.`Orders` JOIN `ods`.`orders` ON `Orders`.`id` = `orders`.`id`",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["DIALECT_SETTING_REQUIRED"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g34_r1_tsql_collation_case_collision_inconclusive",
+    "dialect": "tsql",
+    "category": "r1_identifier",
+    "sql": "INSERT INTO [dws].[t] ([a], [b]) SELECT [Amount], [amount] FROM [ods].[s]",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["DIALECT_SETTING_REQUIRED"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g35_r1_spark_case_collision_inconclusive",
+    "dialect": "spark",
+    "category": "r1_identifier",
+    "sql": "INSERT INTO dws.t (a, b) SELECT `Amount`, `amount` FROM ods.s",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["DIALECT_SETTING_REQUIRED"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  },
+  {
+    "id": "g36_r1_hive_catalog_case_collision_inconclusive",
+    "dialect": "hive",
+    "category": "r1_identifier",
+    "catalogSchema": { "ods.Users": ["id"], "ods.users": ["id"] },
+    "sql": "INSERT INTO dws.t (a) SELECT * FROM ods.users",
+    "expectedStatus": "INCONCLUSIVE",
+    "expectedDiagnosticCodes": ["CATALOG_CASE_COLLISION"],
+    "expectedDirect": [],
+    "expectedIndirect": []
+  }
+]

@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lineagekit:contracts:mapping-impact-analysis:v1",
+  "title": "MappingImpactArtifactV1",
+  "description": "MappingRelease and ModelRelease version diff and downstream impact analysis over omop-lineage-profile/v1 (mapping-impact-analysis/v1). Reports direct, indirect, and unknown affected fields, models, quality checks, and downstream evidence references; impact is never causal proof.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "workspace_id",
+    "schema_version",
+    "artifact_id",
+    "artifact_digest",
+    "producer_version",
+    "created_at",
+    "status",
+    "promotion_allowed",
+    "upstream_references",
+    "mapping_diff",
+    "model_diff",
+    "affected_fields",
+    "affected_models",
+    "affected_quality_checks",
+    "unknown_consumers",
+    "downstream_evidence_refs",
+    "causal_proof_claimed",
+    "non_causal_disclaimer",
+    "diagnostics"
+  ],
+  "properties": {
+    "workspace_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "schema_version": { "const": "mapping-impact-analysis/v1" },
+    "artifact_id": { "type": "string", "pattern": "^mimp-[0-9a-f]{16}$" },
+    "artifact_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "producer_version": { "type": "string", "minLength": 1 },
+    "created_at": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["OK", "UNKNOWN", "ERROR"] },
+    "promotion_allowed": { "type": "boolean" },
+    "preserved_release_ref": {
+      "anyOf": [
+        { "$ref": "#/$defs/UpstreamRef" },
+        { "type": "null" }
+      ]
+    },
+    "upstream_references": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/UpstreamRef" }
+    },
+    "mapping_diff": { "$ref": "#/$defs/MappingReleaseDiff" },
+    "model_diff": { "$ref": "#/$defs/ModelReleaseDiff" },
+    "affected_fields": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/AffectedField" }
+    },
+    "affected_models": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/AffectedModel" }
+    },
+    "affected_quality_checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/AffectedQualityCheck" }
+    },
+    "unknown_consumers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/UnknownConsumer" }
+    },
+    "downstream_evidence_refs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "causal_proof_claimed": { "const": false },
+    "non_causal_disclaimer": { "type": "string", "minLength": 1 },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ImpactDiagnostic" }
+    }
+  },
+  "$defs": {
+    "UpstreamRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "schema_version", "artifact_digest", "role"],
+      "properties": {
+        "artifact_id": { "type": "string", "minLength": 1 },
+        "schema_version": { "type": "string", "minLength": 1 },
+        "artifact_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "role": { "type": "string", "minLength": 1 }
+      }
+    },
+    "MappingReleaseDiff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_release_id",
+        "base_version",
+        "head_release_id",
+        "head_version",
+        "added_rules",
+        "removed_rules",
+        "modified_rules"
+      ],
+      "properties": {
+        "base_release_id": { "type": "string", "minLength": 1 },
+        "base_version": { "type": "string", "minLength": 1 },
+        "head_release_id": { "type": "string", "minLength": 1 },
+        "head_version": { "type": "string", "minLength": 1 },
+        "added_rules": { "type": "array", "items": { "type": "string" } },
+        "removed_rules": { "type": "array", "items": { "type": "string" } },
+        "modified_rules": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ModelReleaseDiff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_release_id",
+        "base_version",
+        "head_release_id",
+        "head_version",
+        "added_models",
+        "removed_models",
+        "modified_models"
+      ],
+      "properties": {
+        "base_release_id": { "type": "string", "minLength": 1 },
+        "base_version": { "type": "string", "minLength": 1 },
+        "head_release_id": { "type": "string", "minLength": 1 },
+        "head_version": { "type": "string", "minLength": 1 },
+        "added_models": { "type": "array", "items": { "type": "string" } },
+        "removed_models": { "type": "array", "items": { "type": "string" } },
+        "modified_models": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "AffectedField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field_identifier", "impact_classification", "change_reasons", "evidence_refs"],
+      "properties": {
+        "field_identifier": { "type": "string", "minLength": 1 },
+        "impact_classification": { "type": "string", "enum": ["DIRECT", "INDIRECT", "UNKNOWN"] },
+        "change_reasons": { "type": "array", "items": { "type": "string" } },
+        "evidence_refs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "AffectedModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_unique_id",
+        "base_version",
+        "head_version",
+        "impact_classification",
+        "change_reasons",
+        "evidence_refs"
+      ],
+      "properties": {
+        "model_unique_id": { "type": "string", "minLength": 1 },
+        "base_version": { "type": ["string", "null"] },
+        "head_version": { "type": ["string", "null"] },
+        "impact_classification": { "type": "string", "enum": ["DIRECT", "INDIRECT", "UNKNOWN"] },
+        "change_reasons": { "type": "array", "items": { "type": "string" } },
+        "evidence_refs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "AffectedQualityCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check_id", "target_model_id", "impact_classification", "evidence_refs"],
+      "properties": {
+        "check_id": { "type": "string", "minLength": 1 },
+        "target_model_id": { "type": "string", "minLength": 1 },
+        "impact_classification": { "type": "string", "enum": ["DIRECT", "INDIRECT", "UNKNOWN"] },
+        "evidence_refs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "UnknownConsumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consumer_id", "upstream_model_id", "reason", "evidence_refs"],
+      "properties": {
+        "consumer_id": { "type": "string", "minLength": 1 },
+        "upstream_model_id": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "evidence_refs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ImpactDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "severity": { "type": "string", "enum": ["INFO", "UNKNOWN", "ERROR"] },
+        "message": { "type": "string", "minLength": 1 },
+        "scope_id": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

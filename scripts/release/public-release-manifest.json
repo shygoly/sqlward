@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "M4",
+  "product": "SqlWard",
+  "status": "v0.2.0-public-release-authorized",
+  "ownerSignoff": {
+    "date": "2026-12-03",
+    "license": "Apache-2.0",
+    "packageReleaseUnlocked": true,
+    "visibilityChangeAuthorized": true,
+    "registryUploadAuthorized": true
+  },
+  "include": [
+    "LICENSE",
+    "README.md",
+    "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md",
+    ".gitignore",
+    "engine",
+    "docs/architecture/9p6a5.md",
+    "docs/architecture/adr-001-package-naming-and-versioning.md",
+    "docs/architecture/adr-002-public-package-naming.md",
+    "scripts/release/README.md",
+    "scripts/release/audit-public-release.mjs",
+    "scripts/release/build-public-candidate.mjs",
+    "scripts/release/check-release-artifacts.sh",
+    "scripts/release/dependency-licenses.json",
+    "scripts/release/public-release-manifest.json",
+    "scripts/release/test-audit.mjs",
+    "scripts/release/verify-candidate.sh",
+    "scripts/release/install-scanners.sh",
+    ".github/workflows/public-validation.yml",
+    ".github/workflows/release.yml"
+  ],
+  "requiredBeforePublication": [
+    "LICENSE"
+  ],
+  "ownerDecisions": [
+    {
+      "id": "license-selection",
+      "status": "approved",
+      "decision": "Apache-2.0 selected by repository owner on 2026-12-03; root LICENSE added.",
+      "question": "Select the project license (or an explicit all-rights-reserved stance) with legal review and add LICENSE before publication."
+    },
+    {
+      "id": "public-package-names",
+      "status": "approved",
+      "decision": "SqlWard (sqlward / @sqlward/* / sqlward-*) approved per ADR-002; package release metadata unlocked while registry upload remains held for owner trigger.",
+      "question": "Complete trademark clearance and external account/namespace registration for SqlWard (PyPI sqlward, npm @sqlward/*, crates.io sqlward-*, GitHub sqlward) per ADR-002 before public M4 publication."
+    },
+    {
+      "id": "history-reconstruction",
+      "status": "approved",
+      "decision": "Approved clean reconstructed public candidate export via build-public-candidate.mjs (no private development history).",
+      "question": "Approve a clean reconstructed public history instead of publishing development history."
+    },
+    {
+      "id": "visibility-and-publication",
+      "status": "approved",
+      "decision": "Clean history-free public repository shygoly/sqlward, v0.2.0 tag/release, and PyPI/npm publishing authorized by repository owner on 2026-12-03; shygoly/lineagekit remains private.",
+      "question": "Explicitly authorize repository visibility change, package registration and publication after independent review."
+    },
+    {
+      "id": "benchmark-publication",
+      "status": "pending",
+      "question": "Publish benchmark assets only after independent review clears their review status and the owner authorizes benchmark publication."
+    },
+    {
+      "id": "contribution-policy",
+      "status": "approved",
+      "decision": "Apache-2.0 Section 5 inbound=outbound contribution terms adopted with LICENSE.",
+      "question": "Choose a contribution policy (DCO or CLA) and a code of conduct before accepting external contributions."
+    }
+  ],
+  "verification": {
+    "note": "The exact source commit, candidate digest and executed commands are recorded in the release evidence."
+  }
+}

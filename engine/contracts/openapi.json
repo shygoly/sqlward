@@ -1,0 +1,1513 @@
+{
+  "components": {
+    "schemas": {
+      "AffectedPath": {
+        "properties": {
+          "changeType": {
+            "default": "DOWNSTREAM",
+            "enum": [
+              "ADDED",
+              "REMOVED",
+              "DOWNSTREAM"
+            ],
+            "title": "Changetype",
+            "type": "string"
+          },
+          "endNode": {
+            "title": "Endnode",
+            "type": "string"
+          },
+          "hops": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hops",
+            "type": "array"
+          },
+          "startNode": {
+            "title": "Startnode",
+            "type": "string"
+          },
+          "uncertainty": {
+            "default": "DIRECT",
+            "enum": [
+              "DIRECT",
+              "INDIRECT",
+              "UNKNOWN"
+            ],
+            "title": "Uncertainty",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startNode",
+          "endNode"
+        ],
+        "title": "AffectedPath",
+        "type": "object"
+      },
+      "CatalogTableSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "columns",
+          "complete"
+        ],
+        "title": "CatalogTableSchema",
+        "type": "object"
+      },
+      "ColumnEdge": {
+        "properties": {
+          "dependencyType": {
+            "enum": [
+              "DIRECT",
+              "INDIRECT"
+            ],
+            "title": "Dependencytype",
+            "type": "string"
+          },
+          "maskingApplied": {
+            "default": false,
+            "description": "Syntactic detection of masking/hashing function wrappers only; NOT proof of anonymization.",
+            "title": "Maskingapplied",
+            "type": "boolean"
+          },
+          "relation": {
+            "description": "DIRECT: COPY | TRANSFORM; INDIRECT: FILTER | JOIN | GROUP_BY",
+            "title": "Relation",
+            "type": "string"
+          },
+          "sourceColumn": {
+            "title": "Sourcecolumn",
+            "type": "string"
+          },
+          "sourceTable": {
+            "title": "Sourcetable",
+            "type": "string"
+          },
+          "targetColumn": {
+            "title": "Targetcolumn",
+            "type": "string"
+          },
+          "targetTable": {
+            "title": "Targettable",
+            "type": "string"
+          },
+          "transformExpr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformexpr"
+          }
+        },
+        "required": [
+          "sourceTable",
+          "sourceColumn",
+          "targetTable",
+          "targetColumn",
+          "dependencyType",
+          "relation"
+        ],
+        "title": "ColumnEdge",
+        "type": "object"
+      },
+      "ContractMetadataResponse": {
+        "description": "Read-only versioned product contract metadata shared across CLI, HTTP, and SDK.",
+        "properties": {
+          "contractVersion": {
+            "title": "Contractversion",
+            "type": "string"
+          },
+          "dialects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dialects",
+            "type": "array"
+          },
+          "evidenceVersion": {
+            "title": "Evidenceversion",
+            "type": "string"
+          },
+          "parserVersion": {
+            "title": "Parserversion",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "enum": [
+                "private",
+                "public"
+              ],
+              "type": "string"
+            },
+            "title": "Profiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "evidenceVersion",
+          "parserVersion",
+          "dialects",
+          "profiles"
+        ],
+        "title": "ContractMetadataResponse",
+        "type": "object"
+      },
+      "Diagnostic": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "INFO",
+              "INCONCLUSIVE",
+              "ERROR"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "statementIndex": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statementindex"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "title": "Diagnostic",
+        "type": "object"
+      },
+      "DialectContext": {
+        "additionalProperties": false,
+        "properties": {
+          "collation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Latin1_General_100_BIN2",
+                  "Latin1_General_100_CI_AS"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collation"
+          },
+          "lowerCaseTableNames": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lowercasetablenames"
+          }
+        },
+        "title": "DialectContext",
+        "type": "object"
+      },
+      "DialectsResponse": {
+        "description": "Read-only discovery contract for supported SQL dialects and identifier policies.",
+        "properties": {
+          "dialects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dialects",
+            "type": "array"
+          },
+          "identifierPolicies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Identifierpolicies",
+            "type": "object"
+          }
+        },
+        "required": [
+          "dialects",
+          "identifierPolicies"
+        ],
+        "title": "DialectsResponse",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "description": "Sanitized HTTP error envelope for 413, 429, and 500 responses (never echoes raw SQL).",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "const": "ERROR",
+            "default": "ERROR",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "GraphSnapshot": {
+        "properties": {
+          "catalogDigest": {
+            "default": "",
+            "title": "Catalogdigest",
+            "type": "string"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "graphDigest": {
+            "default": "",
+            "title": "Graphdigest",
+            "type": "string"
+          },
+          "incompleteCatalog": {
+            "default": false,
+            "title": "Incompletecatalog",
+            "type": "boolean"
+          },
+          "incompleteCoverage": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Incompletecoverage",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/QualifiedFieldId"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "snapshotVersion": {
+            "default": "workflow-graph/v1",
+            "title": "Snapshotversion",
+            "type": "string"
+          },
+          "unknowns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknowns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "GraphSnapshot",
+        "type": "object"
+      },
+      "ParseColumnRequest": {
+        "properties": {
+          "catalogSchema": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogTableSchema"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ordered complete column lists or explicit complete/partial table entries.",
+            "title": "Catalogschema"
+          },
+          "defaultSchema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional default schema applied to unqualified table references.",
+            "title": "Defaultschema"
+          },
+          "dialect": {
+            "description": "SQL dialect. One of: postgres, mysql, doris, starrocks, oracle, spark, hive, tsql",
+            "title": "Dialect",
+            "type": "string"
+          },
+          "dialectContext": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DialectContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Explicit database identifier settings, when known."
+          },
+          "sql": {
+            "description": "SQL statement or script to analyze statically (never executed).",
+            "maxLength": 2000000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dialect",
+          "sql"
+        ],
+        "title": "ParseColumnRequest",
+        "type": "object"
+      },
+      "ParseColumnResponse": {
+        "properties": {
+          "diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            },
+            "title": "Diagnostics",
+            "type": "array"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParseEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional backward-compatible versioned parse evidence envelope."
+          },
+          "sqlHash": {
+            "title": "Sqlhash",
+            "type": "string"
+          },
+          "statements": {
+            "items": {
+              "$ref": "#/components/schemas/StatementLineage"
+            },
+            "title": "Statements",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "OK",
+              "INCONCLUSIVE",
+              "ERROR"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "sqlHash"
+        ],
+        "title": "ParseColumnResponse",
+        "type": "object"
+      },
+      "ParseEvidence": {
+        "description": "Versioned, backward-compatible reproducibility metadata (v1.2).\n\nIMPORTANT:\n* SHA-256 hashes are reproducibility fingerprints, NOT anonymization or correctness proof.\n* Never contains raw SQL text, raw defaultSchema, or raw catalogSchema names.",
+        "properties": {
+          "buildSourceIdentity": {
+            "default": "unverified",
+            "description": "Package/build source identity when bundled; never fabricated.",
+            "title": "Buildsourceidentity",
+            "type": "string"
+          },
+          "catalogSchemaState": {
+            "default": "absent",
+            "enum": [
+              "absent",
+              "empty",
+              "provided"
+            ],
+            "title": "Catalogschemastate",
+            "type": "string"
+          },
+          "contextSha256": {
+            "description": "Canonical SHA-256 over input, effective schema/defaultSchema, dialect policy, limits, and build provenance.",
+            "title": "Contextsha256",
+            "type": "string"
+          },
+          "contractVersion": {
+            "default": "1.0.0",
+            "title": "Contractversion",
+            "type": "string"
+          },
+          "defaultSchemaSha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SHA-256 fingerprint of effective defaultSchema when provided (not anonymization).",
+            "title": "Defaultschemasha256"
+          },
+          "defaultSchemaState": {
+            "default": "absent",
+            "enum": [
+              "absent",
+              "empty",
+              "provided"
+            ],
+            "title": "Defaultschemastate",
+            "type": "string"
+          },
+          "dependencyLockDigest": {
+            "title": "Dependencylockdigest",
+            "type": "string"
+          },
+          "diagnosticCodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Diagnosticcodes",
+            "type": "array"
+          },
+          "dialect": {
+            "title": "Dialect",
+            "type": "string"
+          },
+          "dialectContext": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DialectContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effectiveLimits": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Effectivelimits",
+            "type": "object"
+          },
+          "effectiveLimitsSha256": {
+            "description": "Canonical SHA-256 fingerprint of effective execution limits.",
+            "title": "Effectivelimitssha256",
+            "type": "string"
+          },
+          "evidenceVersion": {
+            "default": "1.2",
+            "title": "Evidenceversion",
+            "type": "string"
+          },
+          "identifierPolicy": {
+            "description": "Documented dialect-specific identifier folding and quoting policy.",
+            "title": "Identifierpolicy",
+            "type": "string"
+          },
+          "inputSha256": {
+            "description": "SHA-256 fingerprint of SQL input for reproducibility (NOT anonymization).",
+            "title": "Inputsha256",
+            "type": "string"
+          },
+          "parserVersion": {
+            "title": "Parserversion",
+            "type": "string"
+          },
+          "profile": {
+            "default": "private",
+            "enum": [
+              "private",
+              "public"
+            ],
+            "title": "Profile",
+            "type": "string"
+          },
+          "runtimeEnvironment": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Non-sensitive runtime metadata recorded on resource/worker failure paths (excluded from contextSha256).",
+            "title": "Runtimeenvironment"
+          },
+          "schemaSha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Canonical quote/case/order-preserving SHA-256 fingerprint of catalogSchema.",
+            "title": "Schemasha256"
+          },
+          "sqlglotVersion": {
+            "title": "Sqlglotversion",
+            "type": "string"
+          },
+          "statementCount": {
+            "default": 0,
+            "title": "Statementcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parserVersion",
+          "sqlglotVersion",
+          "dependencyLockDigest",
+          "dialect",
+          "identifierPolicy",
+          "inputSha256",
+          "effectiveLimitsSha256",
+          "contextSha256"
+        ],
+        "title": "ParseEvidence",
+        "type": "object"
+      },
+      "QualifiedFieldId": {
+        "properties": {
+          "catalog": {
+            "default": "",
+            "title": "Catalog",
+            "type": "string"
+          },
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "dialect": {
+            "default": "generic",
+            "title": "Dialect",
+            "type": "string"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
+          },
+          "schemaName": {
+            "default": "",
+            "title": "Schemaname",
+            "type": "string"
+          },
+          "statementId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statementid"
+          },
+          "system": {
+            "default": "default",
+            "title": "System",
+            "type": "string"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          },
+          "version": {
+            "default": "v1",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "column"
+        ],
+        "title": "QualifiedFieldId",
+        "type": "object"
+      },
+      "SanitizedValidationErrorResponse": {
+        "description": "Sanitized HTTP 422 response schema matching the actual FastAPI exception handler.",
+        "properties": {
+          "code": {
+            "const": "VALIDATION_ERROR",
+            "default": "VALIDATION_ERROR",
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationErrorItem"
+            },
+            "title": "Detail",
+            "type": "array"
+          },
+          "message": {
+            "default": "request validation failed",
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "const": "ERROR",
+            "default": "ERROR",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "SanitizedValidationErrorResponse",
+        "type": "object"
+      },
+      "SourceProvenance": {
+        "properties": {
+          "filePath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filepath"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
+          },
+          "parserBackend": {
+            "default": "polyglot-sql",
+            "title": "Parserbackend",
+            "type": "string"
+          },
+          "parserVersion": {
+            "default": "0.14.4",
+            "title": "Parserversion",
+            "type": "string"
+          },
+          "sourceRevision": {
+            "title": "Sourcerevision",
+            "type": "string"
+          },
+          "statementIndex": {
+            "default": 0,
+            "title": "Statementindex",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sourceRevision"
+        ],
+        "title": "SourceProvenance",
+        "type": "object"
+      },
+      "StatementLineage": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "targetTable": {
+            "title": "Targettable",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "targetTable"
+        ],
+        "title": "StatementLineage",
+        "type": "object"
+      },
+      "TransitiveImpactRequest": {
+        "properties": {
+          "baseGraph": {
+            "$ref": "#/components/schemas/GraphSnapshot"
+          },
+          "evidenceComplete": {
+            "default": true,
+            "title": "Evidencecomplete",
+            "type": "boolean"
+          },
+          "headGraph": {
+            "$ref": "#/components/schemas/GraphSnapshot"
+          },
+          "maxDepth": {
+            "default": 8,
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Maxdepth",
+            "type": "integer"
+          },
+          "maxPaths": {
+            "default": 256,
+            "maximum": 4096.0,
+            "minimum": 1.0,
+            "title": "Maxpaths",
+            "type": "integer"
+          },
+          "policyVersion": {
+            "default": "impact-policy/v1",
+            "title": "Policyversion",
+            "type": "string"
+          },
+          "protected": {
+            "default": false,
+            "title": "Protected",
+            "type": "boolean"
+          },
+          "unsupportedSyntax": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unsupportedsyntax",
+            "type": "array"
+          }
+        },
+        "required": [
+          "baseGraph",
+          "headGraph"
+        ],
+        "title": "TransitiveImpactRequest",
+        "type": "object"
+      },
+      "TransitiveImpactResult": {
+        "properties": {
+          "addedEdges": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEdge"
+            },
+            "title": "Addededges",
+            "type": "array"
+          },
+          "affectedPaths": {
+            "items": {
+              "$ref": "#/components/schemas/AffectedPath"
+            },
+            "title": "Affectedpaths",
+            "type": "array"
+          },
+          "analysisStatus": {
+            "enum": [
+              "OK",
+              "INCONCLUSIVE",
+              "ERROR"
+            ],
+            "title": "Analysisstatus",
+            "type": "string"
+          },
+          "baseGraphDigest": {
+            "title": "Basegraphdigest",
+            "type": "string"
+          },
+          "baseRevision": {
+            "title": "Baserevision",
+            "type": "string"
+          },
+          "completeness": {
+            "default": "COMPLETE",
+            "enum": [
+              "COMPLETE",
+              "PARTIAL",
+              "INCOMPLETE"
+            ],
+            "title": "Completeness",
+            "type": "string"
+          },
+          "confidence": {
+            "default": "HIGH",
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "evidenceRefs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidencerefs",
+            "type": "array"
+          },
+          "headGraphDigest": {
+            "title": "Headgraphdigest",
+            "type": "string"
+          },
+          "headRevision": {
+            "title": "Headrevision",
+            "type": "string"
+          },
+          "impactedNodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Impactednodes",
+            "type": "array"
+          },
+          "incompleteCoverage": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Incompletecoverage",
+            "type": "array"
+          },
+          "policyDecision": {
+            "enum": [
+              "PASS",
+              "BLOCK",
+              "INCONCLUSIVE"
+            ],
+            "title": "Policydecision",
+            "type": "string"
+          },
+          "policyVersion": {
+            "title": "Policyversion",
+            "type": "string"
+          },
+          "reasonCodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "removedEdges": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEdge"
+            },
+            "title": "Removededges",
+            "type": "array"
+          },
+          "unknowns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknowns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "analysisStatus",
+          "policyDecision",
+          "baseRevision",
+          "headRevision",
+          "baseGraphDigest",
+          "headGraphDigest",
+          "policyVersion"
+        ],
+        "title": "TransitiveImpactResult",
+        "type": "object"
+      },
+      "ValidationErrorItem": {
+        "description": "Sanitized validation issue item (omits raw 'input' to avoid echoing SQL).",
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "type",
+          "msg"
+        ],
+        "title": "ValidationErrorItem",
+        "type": "object"
+      },
+      "WorkflowEdge": {
+        "properties": {
+          "authorizedMappingId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorizedmappingid"
+          },
+          "kind": {
+            "default": "DIRECT",
+            "enum": [
+              "DIRECT",
+              "INDIRECT",
+              "UNKNOWN"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/SourceProvenance"
+          },
+          "relation": {
+            "default": "TRANSFORM",
+            "title": "Relation",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/QualifiedFieldId"
+          },
+          "target": {
+            "$ref": "#/components/schemas/QualifiedFieldId"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "provenance"
+        ],
+        "title": "WorkflowEdge",
+        "type": "object"
+      },
+      "WorkflowEvidenceBundle": {
+        "properties": {
+          "affectedPaths": {
+            "items": {
+              "$ref": "#/components/schemas/AffectedPath"
+            },
+            "title": "Affectedpaths",
+            "type": "array"
+          },
+          "baseGraphDigest": {
+            "title": "Basegraphdigest",
+            "type": "string"
+          },
+          "baseRevision": {
+            "title": "Baserevision",
+            "type": "string"
+          },
+          "bundleDigest": {
+            "default": "",
+            "title": "Bundledigest",
+            "type": "string"
+          },
+          "catalogCompleteness": {
+            "default": "COMPLETE",
+            "enum": [
+              "COMPLETE",
+              "PARTIAL",
+              "INCOMPLETE"
+            ],
+            "title": "Catalogcompleteness",
+            "type": "string"
+          },
+          "catalogDigest": {
+            "title": "Catalogdigest",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "PASS",
+              "BLOCK",
+              "INCONCLUSIVE"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "headGraphDigest": {
+            "title": "Headgraphdigest",
+            "type": "string"
+          },
+          "headRevision": {
+            "title": "Headrevision",
+            "type": "string"
+          },
+          "inputDigest": {
+            "title": "Inputdigest",
+            "type": "string"
+          },
+          "irVersion": {
+            "default": "workflow-graph/v1",
+            "title": "Irversion",
+            "type": "string"
+          },
+          "parserBackend": {
+            "default": "polyglot-sql",
+            "title": "Parserbackend",
+            "type": "string"
+          },
+          "parserVersion": {
+            "default": "0.14.4",
+            "title": "Parserversion",
+            "type": "string"
+          },
+          "policyVersion": {
+            "default": "impact-policy/v1",
+            "title": "Policyversion",
+            "type": "string"
+          },
+          "protected": {
+            "default": false,
+            "title": "Protected",
+            "type": "boolean"
+          },
+          "reasonCodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "schemaVersion": {
+            "default": "workflow-evidence/v1",
+            "title": "Schemaversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "baseRevision",
+          "headRevision",
+          "inputDigest",
+          "catalogDigest",
+          "baseGraphDigest",
+          "headGraphDigest",
+          "decision"
+        ],
+        "title": "WorkflowEvidenceBundle",
+        "type": "object"
+      },
+      "WorkflowEvidenceVerification": {
+        "properties": {
+          "reasonCodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoncodes",
+            "type": "array"
+          },
+          "replayedDecision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PASS",
+                  "BLOCK",
+                  "INCONCLUSIVE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayeddecision"
+          },
+          "tamperDetected": {
+            "default": false,
+            "title": "Tamperdetected",
+            "type": "boolean"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "verified"
+        ],
+        "title": "WorkflowEvidenceVerification",
+        "type": "object"
+      },
+      "WorkflowEvidenceVerifyHttpRequest": {
+        "properties": {
+          "baseGraph": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bundle": {
+            "$ref": "#/components/schemas/WorkflowEvidenceBundle"
+          },
+          "headGraph": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replayRequest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransitiveImpactRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "WorkflowEvidenceVerifyHttpRequest",
+        "type": "object"
+      },
+      "WorkflowImpactHttpResponse": {
+        "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/WorkflowEvidenceBundle"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/TransitiveImpactResult"
+          }
+        },
+        "required": [
+          "impact",
+          "evidence"
+        ],
+        "title": "WorkflowImpactHttpResponse",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Stateless, offline column-level SQL lineage parser (SQLGlot). Never executes SQL and never connects to any database. Contract version: 1.0.0.",
+    "title": "lineageAgent Column Lineage API",
+    "version": "0.2.0",
+    "x-contract-version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Health Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/v1/contract": {
+      "get": {
+        "operationId": "contract_metadata_v1_contract_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractMetadataResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Contract Metadata"
+      }
+    },
+    "/v1/dialects": {
+      "get": {
+        "operationId": "list_dialects_v1_dialects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialectsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Dialects"
+      }
+    },
+    "/v1/parse/column": {
+      "post": {
+        "operationId": "parse_column_v1_parse_column_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseColumnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseColumnResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request body exceeds configured byte limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SanitizedValidationErrorResponse"
+                }
+              }
+            },
+            "description": "Sanitized request validation error (never echoes raw SQL input)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Parser concurrency capacity exhausted"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sanitized unexpected internal failure"
+          }
+        },
+        "summary": "Parse Column"
+      }
+    },
+    "/v1/workflow/evidence/verify": {
+      "post": {
+        "operationId": "workflow_evidence_verify_v1_workflow_evidence_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowEvidenceVerifyHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowEvidenceVerification"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workflow Evidence Verify"
+      }
+    },
+    "/v1/workflow/impact": {
+      "post": {
+        "operationId": "workflow_impact_v1_workflow_impact_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitiveImpactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowImpactHttpResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workflow Impact"
+      }
+    }
+  }
+}

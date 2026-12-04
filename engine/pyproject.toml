@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# SqlWard package metadata (Apache-2.0 owner-approved 2026-12-03; registry upload gated on owner trigger).
+name = "sqlward"
+version = "0.2.0"
+description = "SqlWard — offline, evidence-aware column-level SQL lineage & security engine, CLI, and HTTP sidecar"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+  "fastapi==0.165.0",
+  "uvicorn==0.54.0",
+  "sqlglot==30.35.0",
+  "polyglot-sql==0.14.4",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "httpx==0.29.0",
+]
+
+[project.scripts]
+sqlward = "lineage_agent.cli:main"
+lineage-agent = "lineage_agent.cli:main"
+lineagekit = "lineage_agent.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sqlward*", "lineage_agent*", "lineagekit*", "app*"]
+
+[tool.setuptools.package-data]
+lineage_agent = ["requirements.lock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

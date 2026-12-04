@@ -1,0 +1,26 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/sources/v3.json",
+    "dbt_version": "1.7.0",
+    "generated_at": "2026-01-15T12:00:02Z",
+    "invocation_id": "inv-golden-0001",
+    "project_id": "proj_golden_001"
+  },
+  "args": {
+    "target": "prod_pg"
+  },
+  "results": [
+    {
+      "unique_id": "source.golden_analytics.raw.orders",
+      "status": "pass",
+      "max_loaded_at": "2026-01-15T11:55:00Z",
+      "snapshotted_at": "2026-01-15T12:00:02Z"
+    },
+    {
+      "unique_id": "source.golden_analytics.raw.customers",
+      "status": "warn",
+      "max_loaded_at": "2026-01-15T06:00:00Z",
+      "snapshotted_at": "2026-01-15T12:00:02Z"
+    }
+  ]
+}
