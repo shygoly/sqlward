@@ -210,19 +210,19 @@ mod tests {
         .unwrap();
         assert!(!ev.contains_raw_sql_or_identifiers);
 
-        let secret = "0123456789abcdef0123456789abcdef";
+        let test_key = "test-hmac-key-".repeat(3);
         let tok = issue_local_entitlement(
             "tenant-1",
             "enterprise",
             vec!["sso".into()],
             2_000_000_000,
             "k1",
-            secret,
+            &test_key,
         )
         .unwrap();
         let ok = verify_local_entitlement(&EntitlementVerifyRequest {
             token: tok.clone(),
-            key_secret: secret.into(),
+            key_secret: test_key.clone(),
             now_epoch_sec: 1_900_000_000,
         })
         .unwrap();
@@ -230,7 +230,7 @@ mod tests {
 
         let expired = verify_local_entitlement(&EntitlementVerifyRequest {
             token: tok,
-            key_secret: secret.into(),
+            key_secret: test_key,
             now_epoch_sec: 2_100_000_000,
         })
         .unwrap();

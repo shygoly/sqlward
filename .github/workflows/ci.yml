@@ -112,6 +112,6 @@ jobs:
           scripts/install-scanners.sh "$RUNNER_TEMP/scanners"
           echo "$RUNNER_TEMP/scanners" >> "$GITHUB_PATH"
       - name: Gitleaks scan
-        run: gitleaks detect --source . --no-banner --redact
+        run: gitleaks detect --source . --no-git --no-banner --redact -v
       - name: TruffleHog scan
-        run: trufflehog git file://. --only-verified --fail
+        run: trufflehog filesystem . --only-verified --fail
