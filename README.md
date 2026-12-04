@@ -79,6 +79,7 @@ SQLWARD_WASM_PATH=../../native/target/wasm32-unknown-unknown/release/sqlward_was
 ```
 
 ```js
+// Browser / Vite / Web Worker (zero Node built-ins): import from "@szdatatalk/sqlward/browser"
 import { instantiateWasm, analyzeDbtBatched } from "@szdatatalk/sqlward";
 
 const sw = await instantiateWasm("./sqlward_wasm.wasm");

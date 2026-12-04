@@ -26,6 +26,8 @@ export interface WasmVersionInfo {
   promoted: boolean;
   sqlParseInWasm: boolean;
   pythonRequired?: boolean;
+  maxInputBytes?: number;
+  maxDbtInputBytes?: number;
   dialects?: string[];
   [key: string]: unknown;
 }
@@ -37,6 +39,9 @@ export interface SqlWardWasmInstance {
   versionInfo(): WasmVersionInfo;
   parseColumn(request: Record<string, unknown> | string): Record<string, unknown>;
   evaluatePolicy(request: Record<string, unknown> | string): Record<string, unknown>;
+  preparePolicySnapshot(request: Record<string, unknown> | string): Record<string, unknown>;
+  evaluatePolicyPrepared(request: Record<string, unknown> | string): Record<string, unknown>;
+  evictPolicySnapshot(request: Record<string, unknown> | string): Record<string, unknown>;
   verifyReceipt(request: Record<string, unknown> | string): Record<string, unknown>;
   verifyWorkflowEvidence(bundle: Record<string, unknown> | string): Record<string, unknown>;
   bind(request: Record<string, unknown> | string): Record<string, unknown>;
@@ -48,10 +53,25 @@ export interface SqlWardWasmInstance {
   analyzeMappingImpact(request: Record<string, unknown> | string): Record<string, unknown>;
   queryRobotImpact(query: Record<string, unknown> | string): Record<string, unknown>;
   verifyInterop(request: Record<string, unknown> | string): Record<string, unknown>;
+  retrieveContext(request: Record<string, unknown> | string): Record<string, unknown>;
   graphDigestFromEdges(edges: LineageEdge[] | string): string;
   impactDownstream(edges: LineageEdge[] | string, originTable: string, originColumn: string): unknown;
   impactUpstream(edges: LineageEdge[] | string, originTable: string, originColumn: string): unknown;
 }
+
+export function edgeKey(edge: LineageEdge): string;
+export function compareEdges(
+  actual: LineageEdge[],
+  expectedDirect: Omit<LineageEdge, "dependencyType">[],
+  expectedIndirect: Omit<LineageEdge, "dependencyType">[],
+): EdgeComparisonReport;
+export function slimDbtManifest(
+  manifest: Record<string, unknown> | string,
+  options?: { includeCompiledCode?: boolean; onlyModelIds?: string[] | null },
+): Record<string, unknown>;
+export function slimDbtCatalog(
+  catalog: Record<string, unknown> | string | null | undefined,
+): Record<string, unknown> | null;
 
 export interface WasmWorkerOptions {
   timeoutMs?: number;
@@ -74,28 +94,16 @@ export type WasmWorkerOperation =
   | "profileOmop"
   | "analyzeMappingImpact"
   | "queryRobotImpact"
-  | "verifyInterop";
+  | "verifyInterop"
+  | "retrieveContext";
 
 export function defaultWasmPath(): string;
-export function edgeKey(edge: LineageEdge): string;
-export function compareEdges(
-  actual: LineageEdge[],
-  expectedDirect: Omit<LineageEdge, "dependencyType">[],
-  expectedIndirect: Omit<LineageEdge, "dependencyType">[],
-): EdgeComparisonReport;
-export function instantiateWasm(wasmSource?: string | Uint8Array | ArrayBuffer): Promise<SqlWardWasmInstance>;
+export function instantiateWasm(wasmSource?: string | URL | Uint8Array | ArrayBuffer): Promise<SqlWardWasmInstance>;
 export function runWasmWorker(
   operation: WasmWorkerOperation,
   payload: unknown,
   options?: WasmWorkerOptions,
 ): Promise<unknown>;
-export function slimDbtManifest(
-  manifest: Record<string, unknown> | string,
-  options?: { includeCompiledCode?: boolean; onlyModelIds?: string[] | null },
-): Record<string, unknown>;
-export function slimDbtCatalog(
-  catalog: Record<string, unknown> | string | null | undefined,
-): Record<string, unknown> | null;
 export function analyzeDbtBatched(
   request: Record<string, unknown>,
   options?: WasmWorkerOptions & { batchSize?: number; maxBatchBytes?: number; useWorker?: boolean },

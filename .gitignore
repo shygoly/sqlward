@@ -12,3 +12,4 @@ dist/
 .idea/
 .vscode/
 *.swp
+packages/wasm/wasm/
