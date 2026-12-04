@@ -2,6 +2,15 @@
   "name": "@szdatatalk/sqlward",
   "version": "0.3.2",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shygoly/sqlward.git",
+    "directory": "packages/wasm"
+  },
+  "homepage": "https://github.com/shygoly/sqlward#readme",
+  "bugs": {
+    "url": "https://github.com/shygoly/sqlward/issues"
+  },
   "description": "Zero-Python WASM runtime for SqlWard: 8-dialect SQL lineage, M6 security policy, receipts, and dbt/OMOP/Robot/M5 adapters",
   "type": "module",
   "main": "index.js",

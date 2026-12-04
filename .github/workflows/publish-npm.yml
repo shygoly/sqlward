@@ -37,10 +37,11 @@ jobs:
           persist-credentials: false
 
       # Node 24 ships npm >= 11.5.1, required for npm Trusted Publishing (OIDC).
+      # Do not pass registry-url here so setup-node does not write an empty _authToken / always-auth .npmrc
+      # that interferes with OIDC token exchange.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Check whether any of the 4 npm packages has an unpublished version
         id: check
@@ -91,14 +92,12 @@ jobs:
           npm --version
           if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
             echo "Auth mode: NPM_TOKEN (automation token)"
+            export NPM_CONFIG_USERCONFIG="${RUNNER_TEMP}/npm-token.npmrc"
+            printf '//registry.npmjs.org/:_authToken=%s\nregistry=https://registry.npmjs.org/\n' "${NODE_AUTH_TOKEN}" > "${NPM_CONFIG_USERCONFIG}"
+            chmod 600 "${NPM_CONFIG_USERCONFIG}"
           else
             echo "Auth mode: npm Trusted Publishing (OIDC, id-token: write)"
-            # Remove empty authToken placeholder written by setup-node when no secret is set
-            # so npm CLI uses native OIDC exchange cleanly.
-            if [ -f "${NPM_CONFIG_USERCONFIG:-}" ]; then
-              grep -v '_authToken' "${NPM_CONFIG_USERCONFIG}" > "${NPM_CONFIG_USERCONFIG}.tmp" || true
-              mv "${NPM_CONFIG_USERCONFIG}.tmp" "${NPM_CONFIG_USERCONFIG}"
-            fi
+            unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG || true
           fi
 
           EXTRA_ARGS=(--access public --registry=https://registry.npmjs.org)
@@ -133,6 +132,12 @@ jobs:
               fi
             else
               echo "| \`${NAME}\` | \`${VER}\` | Failed |" >> "$GITHUB_STEP_SUMMARY"
+              # Print redacted OIDC/HTTP diagnostics from the latest npm debug log
+              LOG_FILE="$(ls -t "${HOME}/.npm/_logs/"*-debug-*.log 2>/dev/null | head -n 1 || true)"
+              if [ -n "${LOG_FILE}" ] && [ -f "${LOG_FILE}" ]; then
+                echo "=== npm OIDC/HTTP diagnostics (redacted) ==="
+                grep -iE 'oidc|provenance|http fetch|E40[134]|E422|ENEEDAUTH|trusted' "${LOG_FILE}" | sed -E 's/(Bearer |npm_)[A-Za-z0-9._-]+/\1[REDACTED]/g' | tail -n 30 || true
+              fi
               if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
                 {
                   echo ""

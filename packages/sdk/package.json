@@ -2,6 +2,15 @@
   "name": "@szdatatalk/sqlward-sdk",
   "version": "0.3.2",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shygoly/sqlward.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/shygoly/sqlward#readme",
+  "bugs": {
+    "url": "https://github.com/shygoly/sqlward/issues"
+  },
   "type": "module",
   "description": "SqlWard typed TypeScript HTTP client for column-level SQL lineage API.",
   "main": "./dist/index.js",

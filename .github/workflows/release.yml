@@ -154,15 +154,17 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
       - name: Publish npm tarballs if not already published
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${NODE_AUTH_TOKEN:-}" ] && [ -f "${NPM_CONFIG_USERCONFIG:-}" ]; then
-            grep -v '_authToken' "${NPM_CONFIG_USERCONFIG}" > "${NPM_CONFIG_USERCONFIG}.tmp" || true
-            mv "${NPM_CONFIG_USERCONFIG}.tmp" "${NPM_CONFIG_USERCONFIG}"
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            export NPM_CONFIG_USERCONFIG="${RUNNER_TEMP}/npm-token.npmrc"
+            printf '//registry.npmjs.org/:_authToken=%s\nregistry=https://registry.npmjs.org/\n' "${NODE_AUTH_TOKEN}" > "${NPM_CONFIG_USERCONFIG}"
+            chmod 600 "${NPM_CONFIG_USERCONFIG}"
+          else
+            unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG || true
           fi
           for tgz in dist/szdatatalk-sqlward-[0-9]*.tgz dist/sqlward-[0-9]*.tgz dist/szdatatalk-sqlward-glue-*.tgz dist/szdatatalk-sqlward-sdk-*.tgz; do
             [ -f "$tgz" ] || continue

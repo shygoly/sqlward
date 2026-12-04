@@ -2,6 +2,15 @@
   "name": "sqlward",
   "version": "0.3.2",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shygoly/sqlward.git",
+    "directory": "packages/sqlward"
+  },
+  "homepage": "https://github.com/shygoly/sqlward#readme",
+  "bugs": {
+    "url": "https://github.com/shygoly/sqlward/issues"
+  },
   "description": "SqlWard offline zero-Python WASM SQL lineage, security policy, and adapter runtime (re-exports @szdatatalk/sqlward).",
   "type": "module",
   "main": "./index.js",

@@ -1,6 +1,15 @@
 {
   "name": "@szdatatalk/sqlward-glue",
   "version": "0.3.2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shygoly/sqlward.git",
+    "directory": "packages/glue"
+  },
+  "homepage": "https://github.com/shygoly/sqlward#readme",
+  "bugs": {
+    "url": "https://github.com/shygoly/sqlward/issues"
+  },
   "description": "Node.js glue layer over the Rust native SqlWard CLI (strict JSON, canonical digests, bounded child process).",
   "type": "module",
   "main": "./src/index.mjs",
