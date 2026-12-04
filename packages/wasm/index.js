@@ -1,5 +1,5 @@
 /**
- * Offline Node & WASM runtime SDK (`@sqlward/wasm`, v0.3.1).
+ * Offline Node & WASM runtime SDK (`@sqlward/wasm`, v0.3.2).
  *
  * Zero Python dependency, zero compiler required at runtime, zero network access.
  * Executes `sqlward_wasm.wasm` directly in-process or inside a terminable
@@ -15,9 +15,111 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 export const PROMOTED = true;
-export const CONTRACT_VERSION = "0.3.1";
+export const CONTRACT_VERSION = "0.3.2";
 export const MAX_WASM_INPUT_BYTES = 1_048_576;
 export const MAX_WASM_DBT_INPUT_BYTES = 8 * 1_048_576;
+
+const KNOWN_MANIFEST_KEYS = new Set([
+  "metadata",
+  "nodes",
+  "sources",
+  "macros",
+  "docs",
+  "exposures",
+  "metrics",
+  "groups",
+  "selectors",
+  "disabled",
+  "parent_map",
+  "child_map",
+  "group_map",
+  "saved_queries",
+  "semantic_models",
+  "unit_tests",
+]);
+const KNOWN_CATALOG_KEYS = new Set(["metadata", "nodes", "sources", "errors"]);
+const sealWasmCache = new Map();
+
+function getCachedSealWasm(wasmPath) {
+  if (!sealWasmCache.has(wasmPath)) {
+    const p = instantiateWasm(wasmPath).catch((err) => {
+      sealWasmCache.delete(wasmPath);
+      throw err;
+    });
+    sealWasmCache.set(wasmPath, p);
+  }
+  return sealWasmCache.get(wasmPath);
+}
+
+function computeArtifactOverride(rawInput, parsedObj, knownKeys) {
+  let bytes;
+  if (typeof rawInput === "string") {
+    bytes = Buffer.from(rawInput, "utf8");
+  } else {
+    bytes = Buffer.from(JSON.stringify(sortJsonKeys(parsedObj)), "utf8");
+  }
+  let ignored = 0;
+  for (const k of Object.keys(parsedObj)) {
+    if (!knownKeys.has(k)) ignored += 1;
+  }
+  return {
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    size_bytes: bytes.byteLength,
+    ignored_additive_fields: ignored,
+  };
+}
+
+function collectCompiledSqlSha256(parsedManifest) {
+  const out = new Map();
+  for (const group of DBT_MANIFEST_GROUPS) {
+    const grp = parsedManifest[group];
+    if (!grp || typeof grp !== "object" || Array.isArray(grp)) continue;
+    for (const [uid, entry] of Object.entries(grp)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const c1 = typeof entry.compiled_code === "string" ? entry.compiled_code.trim() : "";
+      const c2 = typeof entry.compiled_sql === "string" ? entry.compiled_sql.trim() : "";
+      const sql = c1 || c2;
+      if (sql) {
+        out.set(uid, createHash("sha256").update(sql, "utf8").digest("hex"));
+      }
+    }
+  }
+  return out;
+}
+
+function cmpOptStr(a, b) {
+  const aNull = a === null || a === undefined;
+  const bNull = b === null || b === undefined;
+  if (aNull && bNull) return 0;
+  if (aNull) return -1;
+  if (bNull) return 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function cmpInferredEdge(a, b) {
+  return (
+    cmpOptStr(a.namespace, b.namespace) ||
+    cmpOptStr(a.from_node, b.from_node) ||
+    cmpOptStr(a.from_relation, b.from_relation) ||
+    cmpOptStr(a.from_column, b.from_column) ||
+    cmpOptStr(a.to_node, b.to_node) ||
+    cmpOptStr(a.to_relation, b.to_relation) ||
+    cmpOptStr(a.to_column, b.to_column) ||
+    cmpOptStr(a.relation, b.relation) ||
+    cmpOptStr(a.detail, b.detail) ||
+    cmpOptStr(a.reason, b.reason) ||
+    (a.masking_applied === b.masking_applied ? 0 : a.masking_applied ? 1 : -1)
+  );
+}
+
+function cmpDiagnostic(a, b) {
+  return (
+    cmpOptStr(a.code, b.code) ||
+    cmpOptStr(a.severity, b.severity) ||
+    cmpOptStr(a.message, b.message) ||
+    cmpOptStr(a.scope_id, b.scope_id)
+  );
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -389,11 +491,36 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
       let payload = request;
       if (slim && request && typeof request === "object" && !Array.isArray(request)) {
         const prepared = { ...request };
+        const existingOverrides = prepared.artifact_overrides ?? prepared.artifactOverrides;
+        const overrides =
+          existingOverrides && typeof existingOverrides === "object"
+            ? { ...existingOverrides }
+            : {};
         if (prepared.manifest !== undefined) {
-          prepared.manifest = slimDbtManifest(prepared.manifest);
+          const parsedManifest = parseJsonObjectInput(prepared.manifest, "manifest");
+          if (!overrides.manifest) {
+            overrides.manifest = computeArtifactOverride(
+              prepared.manifest,
+              parsedManifest,
+              KNOWN_MANIFEST_KEYS,
+            );
+          }
+          prepared.manifest = slimDbtManifest(parsedManifest);
         }
         if (prepared.catalog !== undefined && prepared.catalog !== null) {
-          prepared.catalog = slimDbtCatalog(prepared.catalog);
+          const parsedCatalog = parseJsonObjectInput(prepared.catalog, "catalog");
+          if (!overrides.catalog) {
+            overrides.catalog = computeArtifactOverride(
+              prepared.catalog,
+              parsedCatalog,
+              KNOWN_CATALOG_KEYS,
+            );
+          }
+          prepared.catalog = slimDbtCatalog(parsedCatalog);
+        }
+        if (Object.keys(overrides).length > 0) {
+          delete prepared.artifactOverrides;
+          prepared.artifact_overrides = overrides;
         }
         payload = prepared;
       }
@@ -404,6 +531,9 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     },
     impactDbt(request) {
       return callSingleJson(ex.sw_wasm_dbt_impact, request, maxDbtBytes);
+    },
+    sealDbt(snapshot) {
+      return callSingleJson(ex.sw_wasm_dbt_seal, snapshot, maxDbtBytes);
     },
     profileOmop(request) {
       return callSingleJson(ex.sw_wasm_omop_profile, request);
@@ -572,11 +702,31 @@ export async function analyzeDbtBatched(request, options = {}) {
     throw new TypeError("INVALID_REQUEST: analyzeDbtBatched requires a request object");
   }
   const parsedManifest = parseJsonObjectInput(request.manifest, "manifest");
-  const slimmedFull = slimDbtManifest(parsedManifest, { includeCompiledCode: true });
-  const slimmedCatalog =
+  const parsedCatalog =
     request.catalog !== undefined && request.catalog !== null
-      ? slimDbtCatalog(request.catalog)
+      ? parseJsonObjectInput(request.catalog, "catalog")
       : null;
+  const slimmedFull = slimDbtManifest(parsedManifest, { includeCompiledCode: true });
+  const slimmedCatalog = parsedCatalog !== null ? slimDbtCatalog(parsedCatalog) : null;
+
+  const existingOverrides = request.artifact_overrides ?? request.artifactOverrides;
+  const artifactOverrides = {
+    ...(existingOverrides && typeof existingOverrides === "object" ? existingOverrides : {}),
+  };
+  if (!artifactOverrides.manifest) {
+    artifactOverrides.manifest = computeArtifactOverride(
+      request.manifest,
+      parsedManifest,
+      KNOWN_MANIFEST_KEYS,
+    );
+  }
+  if (parsedCatalog !== null && !artifactOverrides.catalog) {
+    artifactOverrides.catalog = computeArtifactOverride(
+      request.catalog,
+      parsedCatalog,
+      KNOWN_CATALOG_KEYS,
+    );
+  }
 
   const analyzeSql = request.analyze_sql ?? request.analyzeSql ?? true;
   const sqlModelIds = [];
@@ -601,6 +751,8 @@ export async function analyzeDbtBatched(request, options = {}) {
     run_results: reqRunResultsSnake,
     modelIds: _mi1,
     model_ids: _mi2,
+    artifactOverrides: _ao1,
+    artifact_overrides: _ao2,
     ...restReq
   } = request;
   const runResultsVal = reqRunResultsSnake ?? reqRunResultsCamel ?? null;
@@ -610,6 +762,7 @@ export async function analyzeDbtBatched(request, options = {}) {
     manifest: slimmedFull,
     ...(slimmedCatalog !== null ? { catalog: slimmedCatalog } : {}),
     ...(runResultsVal !== null ? { run_results: runResultsVal } : {}),
+    artifact_overrides: artifactOverrides,
     analyze_sql: analyzeSql,
   };
 
@@ -626,15 +779,20 @@ export async function analyzeDbtBatched(request, options = {}) {
     return execOne(baseReq);
   }
 
-  // Pass 1: DAG skeleton without compiled_code (fast, tiny linear memory footprint)
+  // Pass 1: DAG skeleton without compiled_code (fast, tiny linear memory footprint),
+  // anchored to the original raw artifact provenance overrides.
   const skeletonManifest = slimDbtManifest(parsedManifest, { includeCompiledCode: false });
   const skeleton = await execOne({
     ...restReq,
     manifest: skeletonManifest,
     ...(slimmedCatalog !== null ? { catalog: slimmedCatalog } : {}),
     ...(runResultsVal !== null ? { run_results: runResultsVal } : {}),
+    artifact_overrides: artifactOverrides,
     analyze_sql: false,
   });
+
+  // Preserve compiled_sql_sha256 for ALL nodes (including ephemeral models, snapshots, tests)
+  const compiledSqlShaByUid = collectCompiledSqlSha256(parsedManifest);
 
   // Pass 2: Partition SQL models into bounded batches (both count & byte capped)
   const batches = [];
@@ -720,14 +878,18 @@ export async function analyzeDbtBatched(request, options = {}) {
   // Merge deterministically back into skeleton
   const mergedNodes = (skeleton.nodes || []).map((n) => {
     const patch = nodePatchMap.get(n.unique_id);
-    return patch ? { ...n, ...patch } : n;
+    const fullSha = compiledSqlShaByUid.get(n.unique_id) ?? null;
+    if (patch) {
+      return {
+        ...n,
+        ...patch,
+        compiled_sql_sha256: patch.compiled_sql_sha256 ?? fullSha,
+      };
+    }
+    return fullSha !== null ? { ...n, compiled_sql_sha256: fullSha } : n;
   });
-  const mergedInferred = [...inferredMap.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    .map(([, v]) => v);
-  const mergedDiagnostics = [...diagMap.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-    .map(([, v]) => v);
+  const mergedInferred = [...inferredMap.values()].sort(cmpInferredEdge);
+  const mergedDiagnostics = [...diagMap.values()].sort(cmpDiagnostic);
   const mergedScopes = [...scopeMap.values()].sort((a, b) =>
     a.scope_id < b.scope_id ? -1 : a.scope_id > b.scope_id ? 1 : 0,
   );
@@ -750,24 +912,18 @@ export async function analyzeDbtBatched(request, options = {}) {
     capability_gaps: capabilityGaps,
     scopes: mergedScopes,
   };
-  const snapshotHash = canonicalSha256Hex([mergedNodes, mergedEdges, skeleton.observed]);
-  const evidenceHash = canonicalSha256Hex([
-    skeleton.artifacts,
-    snapshotHash,
-    mergedCompleteness,
-    mergedDiagnostics,
-    skeleton.adapter_version,
-  ]);
-
-  return {
+  const mergedSnapshot = {
     ...skeleton,
     status: hasErrors ? "ERROR" : hasInconclusive ? "INCONCLUSIVE" : "OK",
-    snapshot_id: `sha256:${snapshotHash}`,
     nodes: mergedNodes,
     edges: mergedEdges,
     completeness: mergedCompleteness,
     diagnostics: mergedDiagnostics,
-    evidence_id: `sha256:${evidenceHash}`,
     protected_decision_allowed: !hasErrors && !hasInconclusive && catalogPresent,
   };
+
+  // Seal in-process with Rust WASM (2–5 ms, zero Worker spawn overhead) so canonical sorting,
+  // float serialization, snapshot_id, and evidence_id match single-shot byte-for-byte.
+  const sealWasm = await getCachedSealWasm(wasmPath);
+  return sealWasm.sealDbt(mergedSnapshot);
 }

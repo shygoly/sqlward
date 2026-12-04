@@ -1,6 +1,6 @@
 {
   "name": "@sqlward/glue",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Node.js glue layer over the Rust native SqlWard CLI (strict JSON, canonical digests, bounded child process).",
   "type": "module",
   "main": "./src/index.mjs",

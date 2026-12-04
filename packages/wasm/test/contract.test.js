@@ -14,9 +14,9 @@ import {
   MAX_WASM_DBT_INPUT_BYTES,
 } from "../index.js";
 
-test("v0.3.1 pure-Rust WASM contract is promoted and bounds are declared", () => {
+test("v0.3.2 pure-Rust WASM contract is promoted and bounds are declared", () => {
   assert.equal(PROMOTED, true);
-  assert.equal(CONTRACT_VERSION, "0.3.1");
+  assert.equal(CONTRACT_VERSION, "0.3.2");
   assert.equal(MAX_WASM_INPUT_BYTES, 1_048_576);
   assert.equal(MAX_WASM_DBT_INPUT_BYTES, 8 * 1_048_576);
 });
@@ -59,7 +59,7 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   assert.equal(wasm.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
 
   const info = wasm.versionInfo();
-  assert.equal(info.version, "0.3.1");
+  assert.equal(info.version, "0.3.2");
   assert.equal(info.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
   assert.equal(info.sqlParseInWasm, true);
   assert.equal(info.pythonRequired, false);
@@ -177,14 +177,22 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   assert.ok(slimmedLen * 10 < rawFullLen, `expected >90% slimming: ${slimmedLen} vs ${rawFullLen}`);
 
   // Accepts raw JSON string manifest cleanly (never silently returns empty nodes!)
+  const fullDbtManifestRaw = JSON.stringify(fullDbtManifest);
+  const dbtSnapRaw = wasm.analyzeDbt(
+    { manifest: fullDbtManifestRaw, analyzeSql: true },
+    { slim: false },
+  );
   const dbtSnap = wasm.analyzeDbt({
-    manifest: JSON.stringify(fullDbtManifest),
+    manifest: fullDbtManifestRaw,
     analyzeSql: true,
   });
   assert.equal(dbtSnap.contract_version, "dbt-project-analysis/v1");
   assert.equal(dbtSnap.operation, "analyze");
   assert.ok(dbtSnap.snapshot_id.startsWith("sha256:"));
   assert.ok(dbtSnap.evidence_id.startsWith("sha256:"));
+  assert.equal(dbtSnap.snapshot_id, dbtSnapRaw.snapshot_id);
+  assert.equal(dbtSnap.evidence_id, dbtSnapRaw.evidence_id);
+  assert.deepEqual(dbtSnap.artifacts, dbtSnapRaw.artifacts);
   assert.equal(dbtSnap.nodes.length, 4);
   assert.equal(dbtSnap.edges.declared.length, 3);
   assert.ok(
@@ -218,14 +226,18 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
     /UNSUPPORTED_ARTIFACT_SCHEMA_VERSION/,
   );
 
-  // Automatic batched Worker analysis (batchSize: 1 forces multi-batch Workers!) matches single-shot
+  // Automatic batched Worker analysis (batchSize: 1 forces multi-batch Workers!) MUST match
+  // unslimmed single-shot byte-for-byte on nodes, edges, artifacts, snapshot_id, and evidence_id!
   const batchedSnap = await analyzeDbtBatched(
-    { manifest: fullDbtManifest, analyzeSql: true },
+    { manifest: fullDbtManifestRaw, analyzeSql: true },
     { wasmPath, batchSize: 1, useWorker: true },
   );
-  assert.equal(batchedSnap.nodes.length, dbtSnap.nodes.length);
-  assert.deepEqual(batchedSnap.edges.declared, dbtSnap.edges.declared);
-  assert.deepEqual(batchedSnap.edges.inferred, dbtSnap.edges.inferred);
+  assert.deepEqual(batchedSnap.nodes, dbtSnapRaw.nodes);
+  assert.deepEqual(batchedSnap.edges.declared, dbtSnapRaw.edges.declared);
+  assert.deepEqual(batchedSnap.edges.inferred, dbtSnapRaw.edges.inferred);
+  assert.deepEqual(batchedSnap.artifacts, dbtSnapRaw.artifacts);
+  assert.equal(batchedSnap.snapshot_id, dbtSnapRaw.snapshot_id);
+  assert.equal(batchedSnap.evidence_id, dbtSnapRaw.evidence_id);
 
   // Standalone diffDbt & impactDbt inside WASM
   const dbtDiff = wasm.diffDbt({ base: dbtSnap, head: batchedSnap });

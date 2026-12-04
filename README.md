@@ -1,7 +1,7 @@
 # SqlWard
 
 Offline, deterministic, evidence-aware column-level SQL lineage and security
-guardrail engine — **100% Pure Rust + WebAssembly (`v0.3.1`, zero Python
+guardrail engine — **100% Pure Rust + WebAssembly (`v0.3.2`, zero Python
 runtime)**.
 
 > **Apache-2.0 Open Source · Zero SQL Execution · Zero Python Dependency**

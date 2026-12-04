@@ -18,8 +18,8 @@ use sqlward_adapter_polyglot::{
 use sqlward_adapters::{
     bind::{build_binding_report, BindingReportRequest},
     dbt::{
-        analyze_dbt_project, diff_dbt_snapshots, impact_dbt_node, DbtDiffRequest, DbtImpactRequest,
-        DbtProjectAnalysisRequest,
+        analyze_dbt_project, diff_dbt_snapshots, impact_dbt_node, seal_dbt_snapshot,
+        DbtDiffRequest, DbtImpactRequest, DbtProjectAnalysisRequest, DbtProjectSnapshot,
     },
     interop::{verify_local_entitlement, EntitlementVerifyRequest},
     omop::{
@@ -45,7 +45,7 @@ use std::collections::BTreeMap;
 use std::slice;
 use wasm_bindgen::prelude::*;
 
-pub const WASM_VERSION: &str = "0.3.1";
+pub const WASM_VERSION: &str = "0.3.2";
 pub const MAX_WASM_INPUT_BYTES: usize = 1_048_576; // 1 MiB ceiling for single-SQL WASM payloads
 pub const MAX_WASM_DBT_INPUT_BYTES: usize = 8 * 1_048_576; // 8 MiB ceiling for slimmed/batched dbt payloads
 
@@ -605,6 +605,19 @@ pub unsafe extern "C" fn sw_wasm_dbt_impact(ptr: *const u8, len: usize) -> i32 {
             s,
             MAX_WASM_DBT_INPUT_BYTES,
             impact_dbt_node,
+        )
+    })
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_dbt_seal(ptr: *const u8, len: usize) -> i32 {
+    run_single_json_with_limit(ptr, len, MAX_WASM_DBT_INPUT_BYTES, |s| {
+        dispatch_adapter_with_limit::<DbtProjectSnapshot, _, _>(
+            s,
+            MAX_WASM_DBT_INPUT_BYTES,
+            seal_dbt_snapshot,
         )
     })
 }

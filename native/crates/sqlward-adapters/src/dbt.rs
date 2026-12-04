@@ -48,6 +48,28 @@ const KNOWN_CATALOG_KEYS: [&str; 4] = ["metadata", "nodes", "sources", "errors"]
 const KNOWN_RUN_RESULTS_KEYS: [&str; 4] = ["metadata", "results", "elapsed_time", "args"];
 const KNOWN_SOURCES_KEYS: [&str; 3] = ["metadata", "results", "elapsed_time"];
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ArtifactProvenanceOverride {
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default, alias = "sizeBytes")]
+    pub size_bytes: Option<usize>,
+    #[serde(default, alias = "ignoredAdditiveFields")]
+    pub ignored_additive_fields: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DbtArtifactOverrides {
+    #[serde(default)]
+    pub manifest: Option<ArtifactProvenanceOverride>,
+    #[serde(default)]
+    pub catalog: Option<ArtifactProvenanceOverride>,
+    #[serde(default, alias = "runResults")]
+    pub run_results: Option<ArtifactProvenanceOverride>,
+    #[serde(default)]
+    pub sources: Option<ArtifactProvenanceOverride>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct DbtProjectAnalysisRequest {
     pub manifest: Value,
@@ -70,6 +92,9 @@ pub struct DbtProjectAnalysisRequest {
     /// Optional subset of model `unique_id`s to run SQL inference for (enables batched inference).
     #[serde(default, alias = "modelIds")]
     pub model_ids: Option<Vec<String>>,
+    /// Optional original artifact provenance (used when inputs were losslessly slimmed or batched).
+    #[serde(default, alias = "artifactOverrides")]
+    pub artifact_overrides: Option<DbtArtifactOverrides>,
 }
 
 fn default_true() -> bool {
@@ -353,6 +378,7 @@ fn build_provenance(
     artifact_type: &str,
     parsed: Option<&(serde_json::Map<String, Value>, usize, String)>,
     known_keys: &[&str],
+    override_prov: Option<&ArtifactProvenanceOverride>,
 ) -> Result<ArtifactProvenance, String> {
     let Some((map, size_bytes, sha)) = parsed else {
         return Ok(ArtifactProvenance {
@@ -382,23 +408,40 @@ fn build_provenance(
         Some(uri) => Some(parse_schema_major(artifact_type, uri)?),
         None => None,
     };
-    let ignored_additive_fields = map
+    let computed_ignored = map
         .keys()
         .filter(|k| !known_keys.contains(&k.as_str()))
         .count();
+    let final_sha = match override_prov.and_then(|o| o.sha256.as_deref()) {
+        Some(s) => {
+            if s.len() != 64 || !s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(format!(
+                    "INVALID_PROVENANCE_OVERRIDE: {artifact_type}.sha256 must be 64 lowercase hex chars"
+                ));
+            }
+            s.to_string()
+        }
+        None => sha.clone(),
+    };
+    let final_size = override_prov
+        .and_then(|o| o.size_bytes)
+        .unwrap_or(*size_bytes);
+    let final_ignored = override_prov
+        .and_then(|o| o.ignored_additive_fields)
+        .unwrap_or(computed_ignored);
     Ok(ArtifactProvenance {
         artifact_type: artifact_type.into(),
         present: true,
         schema_uri,
         schema_major_version,
-        sha256: Some(sha.clone()),
-        size_bytes: *size_bytes,
+        sha256: Some(final_sha),
+        size_bytes: final_size,
         dbt_version: str_meta("dbt_version"),
         invocation_id: str_meta("invocation_id"),
         generated_at: str_meta("generated_at"),
         project_id: str_meta("project_id").or_else(|| str_meta("project_name")),
         target_id: str_meta("target_name").or_else(|| str_meta("adapter_type")),
-        ignored_additive_fields,
+        ignored_additive_fields: final_ignored,
     })
 }
 
@@ -556,14 +599,31 @@ pub fn analyze_dbt_project(req: &DbtProjectAnalysisRequest) -> Result<DbtProject
     };
 
     // Build ordered provenance records (catalog, manifest, run_results, sources)
-    let prov_catalog = build_provenance("catalog", catalog_parsed.as_ref(), &KNOWN_CATALOG_KEYS)?;
-    let prov_manifest = build_provenance("manifest", Some(&manifest_parsed), &KNOWN_MANIFEST_KEYS)?;
+    let ov = req.artifact_overrides.as_ref();
+    let prov_catalog = build_provenance(
+        "catalog",
+        catalog_parsed.as_ref(),
+        &KNOWN_CATALOG_KEYS,
+        ov.and_then(|o| o.catalog.as_ref()),
+    )?;
+    let prov_manifest = build_provenance(
+        "manifest",
+        Some(&manifest_parsed),
+        &KNOWN_MANIFEST_KEYS,
+        ov.and_then(|o| o.manifest.as_ref()),
+    )?;
     let prov_run_results = build_provenance(
         "run_results",
         run_results_parsed.as_ref(),
         &KNOWN_RUN_RESULTS_KEYS,
+        ov.and_then(|o| o.run_results.as_ref()),
     )?;
-    let prov_sources = build_provenance("sources", sources_parsed.as_ref(), &KNOWN_SOURCES_KEYS)?;
+    let prov_sources = build_provenance(
+        "sources",
+        sources_parsed.as_ref(),
+        &KNOWN_SOURCES_KEYS,
+        ov.and_then(|o| o.sources.as_ref()),
+    )?;
 
     let ignored_additive_field_count = prov_catalog.ignored_additive_fields
         + prov_manifest.ignored_additive_fields
@@ -1197,6 +1257,70 @@ fn resolve_source_node(
     (None, Some("UNMAPPED_PHYSICAL_RELATION".into()))
 }
 
+/// Canonically sort and seal a merged `DbtProjectSnapshot` using the exact same
+/// Rust serialization and SHA-256 rules as single-shot `analyze_dbt_project`.
+pub fn seal_dbt_snapshot(snapshot: &DbtProjectSnapshot) -> Result<DbtProjectSnapshot, String> {
+    let mut out = snapshot.clone();
+    out.nodes.sort_by(|a, b| a.unique_id.cmp(&b.unique_id));
+    out.edges.declared.sort();
+    out.edges.declared.dedup();
+    out.edges.inferred.sort();
+    out.edges.inferred.dedup();
+    out.diagnostics.sort();
+    out.diagnostics.dedup();
+    out.completeness
+        .scopes
+        .sort_by(|a, b| a.scope_id.cmp(&b.scope_id));
+
+    let has_errors = out.diagnostics.iter().any(|d| d.severity == "ERROR");
+    let has_inconclusive = out
+        .completeness
+        .scopes
+        .iter()
+        .any(|s| s.level == "inconclusive")
+        || out.diagnostics.iter().any(|d| d.severity == "INCONCLUSIVE");
+    out.status = if has_errors {
+        "ERROR".into()
+    } else if has_inconclusive {
+        "INCONCLUSIVE".into()
+    } else {
+        "OK".into()
+    };
+
+    let catalog_present = out
+        .artifacts
+        .first()
+        .map(|a| a.present)
+        .unwrap_or(out.completeness.catalog_present);
+    out.completeness.catalog_present = catalog_present;
+    out.completeness.overall = if has_inconclusive {
+        "inconclusive".into()
+    } else if catalog_present && out.completeness.capability_gaps.is_empty() {
+        "complete".into()
+    } else {
+        "partial".into()
+    };
+    out.completeness.requires_caller_acceptance = has_inconclusive || !catalog_present;
+    out.protected_decision_allowed = !has_errors && !has_inconclusive && catalog_present;
+    out.ignored_additive_field_count = out
+        .artifacts
+        .iter()
+        .map(|a| a.ignored_additive_fields)
+        .sum();
+
+    let snapshot_hash = canonical_sha256(&(&out.nodes, &out.edges, &out.observed))?;
+    let evidence_hash = canonical_sha256(&(
+        &out.artifacts,
+        &snapshot_hash,
+        &out.completeness,
+        &out.diagnostics,
+        &out.adapter_version,
+    ))?;
+    out.snapshot_id = format!("sha256:{snapshot_hash}");
+    out.evidence_id = format!("sha256:{evidence_hash}");
+    Ok(out)
+}
+
 pub fn diff_dbt_snapshots(base: &DbtProjectSnapshot, head: &DbtProjectSnapshot) -> DbtSnapshotDiff {
     let base_nodes: BTreeSet<String> = base.nodes.iter().map(|n| n.unique_id.clone()).collect();
     let head_nodes: BTreeSet<String> = head.nodes.iter().map(|n| n.unique_id.clone()).collect();
@@ -1373,6 +1497,7 @@ mod tests {
             revision: None,
             target_id: None,
             model_ids: None,
+            artifact_overrides: None,
         };
         let snap = analyze_dbt_project(&req).unwrap();
         assert_eq!(snap.contract_version, "dbt-project-analysis/v1");
@@ -1407,6 +1532,15 @@ mod tests {
         .unwrap();
         assert_eq!(imp.impacted_nodes.len(), 3);
 
+        // Seal produces exact same snapshot_id & evidence_id even after edge/node permutation
+        let mut permuted = snap.clone();
+        permuted.nodes.reverse();
+        permuted.edges.inferred.reverse();
+        permuted.diagnostics.reverse();
+        let sealed = seal_dbt_snapshot(&permuted).unwrap();
+        assert_eq!(sealed.snapshot_id, snap.snapshot_id);
+        assert_eq!(sealed.evidence_id, snap.evidence_id);
+
         // Batched model subset works
         let mut batched_req = req;
         batched_req.model_ids = Some(vec!["model.proj.fct_orders".into()]);
@@ -1437,6 +1571,7 @@ mod tests {
                 revision: None,
                 target_id: None,
                 model_ids: None,
+                artifact_overrides: None,
             };
             assert!(analyze_dbt_project(&req).is_err());
         }
@@ -1457,6 +1592,7 @@ mod tests {
             revision: None,
             target_id: None,
             model_ids: None,
+            artifact_overrides: None,
         };
         let err = analyze_dbt_project(&bad_ver).unwrap_err();
         assert!(err.contains("UNSUPPORTED_ARTIFACT_SCHEMA_VERSION"));
