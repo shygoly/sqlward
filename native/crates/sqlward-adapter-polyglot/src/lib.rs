@@ -14,7 +14,7 @@ use sqlward_ir::{IrDocument, IrStatement, UnsupportedNode};
 use sqlward_lineage::ExpectedEdge;
 use thiserror::Error;
 
-pub const ADAPTER_VERSION: &str = "0.3.0";
+pub const ADAPTER_VERSION: &str = "0.3.1";
 pub const UPSTREAM_PIN: &str = "polyglot-sql@0.14.4";
 
 #[derive(Debug, Error)]

@@ -1,23 +1,48 @@
 /**
- * Offline Node & WASM runtime SDK (`@sqlward/wasm`, v0.3.0).
+ * Offline Node & WASM runtime SDK (`@sqlward/wasm`, v0.3.1).
  *
  * Zero Python dependency, zero compiler required at runtime, zero network access.
  * Executes `sqlward_wasm.wasm` directly in-process or inside a terminable
- * `node:worker_threads` Worker with 1 MiB byte bounds for 8-dialect SQL parsing,
- * column lineage, graph digest/impact, M6 policy/receipt/workflow verification,
- * and pure-Rust domain adapters (bind, dbt, OMOP, robot, interop). Never executes SQL.
+ * `node:worker_threads` Worker with 1 MiB byte bounds for single-SQL calls and
+ * 8 MiB + lossless manifest slimming + automatic model batching for dbt projects.
+ * Never executes SQL.
  */
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 export const PROMOTED = true;
-export const CONTRACT_VERSION = "0.3.0";
+export const CONTRACT_VERSION = "0.3.1";
 export const MAX_WASM_INPUT_BYTES = 1_048_576;
+export const MAX_WASM_DBT_INPUT_BYTES = 8 * 1_048_576;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const DBT_MANIFEST_GROUPS = [
+  "nodes",
+  "sources",
+  "exposures",
+  "metrics",
+  "seeds",
+  "snapshots",
+  "semantic_models",
+  "saved_queries",
+  "unit_tests",
+];
+
+const DBT_METADATA_KEYS = [
+  "dbt_schema_version",
+  "dbt_version",
+  "adapter_type",
+  "project_id",
+  "project_name",
+  "target_name",
+  "invocation_id",
+  "generated_at",
+];
 
 export function defaultWasmPath() {
   if (process.env.SQLWARD_WASM_PATH) {
@@ -38,6 +63,165 @@ export function defaultWasmPath() {
     if (fs.existsSync(p)) return p;
   }
   return candidates[0];
+}
+
+function parseJsonObjectInput(value, fieldName) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      throw new TypeError(`INVALID_ARTIFACT_JSON: ${fieldName} string is empty`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      throw new TypeError(`INVALID_ARTIFACT_JSON: ${fieldName} is not valid JSON (${err.message})`);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new TypeError(`INVALID_ARTIFACT_JSON: ${fieldName} must decode to a JSON object`);
+    }
+    return parsed;
+  }
+  throw new TypeError(
+    `INVALID_ARTIFACT_JSON: ${fieldName} must be a JSON object or JSON object string`,
+  );
+}
+
+/**
+ * Losslessly slim a dbt `manifest.json` (object or JSON string) by stripping
+ * non-lineage bloat (raw_code, descriptions, docs, macros, meta, patch_path, etc.)
+ * while preserving 100% of lineage, DAG, ephemeral CTE, and provenance fields.
+ */
+export function slimDbtManifest(manifestInput, options = {}) {
+  const { includeCompiledCode = true, onlyModelIds = null } = options;
+  const src = parseJsonObjectInput(manifestInput, "manifest");
+  const out = {};
+
+  if (src.metadata && typeof src.metadata === "object" && !Array.isArray(src.metadata)) {
+    const meta = {};
+    for (const k of DBT_METADATA_KEYS) {
+      if (src.metadata[k] !== undefined && src.metadata[k] !== null) {
+        meta[k] = src.metadata[k];
+      }
+    }
+    out.metadata = meta;
+  }
+
+  if (src.parent_map && typeof src.parent_map === "object" && !Array.isArray(src.parent_map)) {
+    out.parent_map = src.parent_map;
+  }
+
+  const modelFilter = onlyModelIds ? new Set(onlyModelIds) : null;
+
+  for (const group of DBT_MANIFEST_GROUPS) {
+    const grp = src[group];
+    if (!grp || typeof grp !== "object" || Array.isArray(grp)) continue;
+    const slimGroup = {};
+    for (const [uid, entry] of Object.entries(grp)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const slim = {};
+      for (const k of [
+        "unique_id",
+        "resource_type",
+        "name",
+        "alias",
+        "identifier",
+        "database",
+        "schema",
+        "version",
+        "latest_version",
+        "original_file_path",
+      ]) {
+        if (entry[k] !== undefined && entry[k] !== null) slim[k] = entry[k];
+      }
+      if (entry.quoting && typeof entry.quoting === "object") {
+        slim.quoting = {
+          database: Boolean(entry.quoting.database),
+          schema: Boolean(entry.quoting.schema),
+          identifier: Boolean(entry.quoting.identifier),
+        };
+      }
+      if (entry.config && typeof entry.config === "object" && entry.config.materialized) {
+        slim.config = { materialized: entry.config.materialized };
+      }
+      if (entry.depends_on && Array.isArray(entry.depends_on.nodes)) {
+        slim.depends_on = { nodes: entry.depends_on.nodes };
+      }
+      if (includeCompiledCode && (!modelFilter || modelFilter.has(uid))) {
+        const sql = entry.compiled_code ?? entry.compiled_sql;
+        if (typeof sql === "string" && sql.trim().length > 0) {
+          slim.compiled_code = sql;
+        }
+      }
+      slimGroup[uid] = slim;
+    }
+    out[group] = slimGroup;
+  }
+
+  return out;
+}
+
+/**
+ * Losslessly slim a dbt `catalog.json` (object or JSON string) to only
+ * relation metadata and column names required for schema grounding.
+ */
+export function slimDbtCatalog(catalogInput) {
+  if (catalogInput === undefined || catalogInput === null) return null;
+  const src = parseJsonObjectInput(catalogInput, "catalog");
+  const out = {};
+  if (src.metadata && typeof src.metadata === "object" && !Array.isArray(src.metadata)) {
+    const meta = {};
+    for (const k of DBT_METADATA_KEYS) {
+      if (src.metadata[k] !== undefined && src.metadata[k] !== null) {
+        meta[k] = src.metadata[k];
+      }
+    }
+    out.metadata = meta;
+  }
+  for (const group of ["nodes", "sources"]) {
+    const grp = src[group];
+    if (!grp || typeof grp !== "object" || Array.isArray(grp)) continue;
+    const slimGroup = {};
+    for (const [uid, entry] of Object.entries(grp)) {
+      if (!entry || typeof entry !== "object") continue;
+      const m = entry.metadata && typeof entry.metadata === "object" ? entry.metadata : {};
+      const cols = {};
+      if (entry.columns && typeof entry.columns === "object") {
+        for (const colName of Object.keys(entry.columns)) {
+          cols[colName] = {};
+        }
+      }
+      slimGroup[uid] = {
+        metadata: {
+          database: m.database ?? null,
+          schema: m.schema ?? null,
+          name: m.name ?? null,
+        },
+        columns: cols,
+      };
+    }
+    out[group] = slimGroup;
+  }
+  return out;
+}
+
+function sortJsonKeys(v) {
+  if (Array.isArray(v)) return v.map(sortJsonKeys);
+  if (v && typeof v === "object") {
+    const out = {};
+    for (const k of Object.keys(v).sort()) {
+      out[k] = sortJsonKeys(v[k]);
+    }
+    return out;
+  }
+  return v;
+}
+
+function canonicalSha256Hex(v) {
+  return createHash("sha256").update(JSON.stringify(sortJsonKeys(v))).digest("hex");
 }
 
 export function edgeKey(edge) {
@@ -89,7 +273,7 @@ function makeStubImports() {
 }
 
 /**
- * Instantiate `lineagekit_wasm.wasm` from bytes or file path with zero external glue.
+ * Instantiate `sqlward_wasm.wasm` from bytes or file path with zero external glue.
  */
 export async function instantiateWasm(wasmSource = defaultWasmPath()) {
   const bytes =
@@ -103,16 +287,23 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
   const wasmLastPtr = ex.sw_wasm_last_ptr || ex.lk_wasm_last_ptr;
   const wasmLastLen = ex.sw_wasm_last_len || ex.lk_wasm_last_len;
   const wasmMaxInputBytes = ex.sw_wasm_max_input_bytes || ex.lk_wasm_max_input_bytes;
+  const wasmMaxDbtInputBytes = ex.sw_wasm_max_dbt_input_bytes;
   const wasmGraphDigest = ex.sw_wasm_graph_digest || ex.lk_wasm_graph_digest;
   const wasmImpactDownstream = ex.sw_wasm_impact_downstream || ex.lk_wasm_impact_downstream;
   const wasmImpactUpstream = ex.sw_wasm_impact_upstream || ex.lk_wasm_impact_upstream;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: true });
+  const maxDbtBytes =
+    typeof wasmMaxDbtInputBytes === "function"
+      ? Number(wasmMaxDbtInputBytes())
+      : MAX_WASM_DBT_INPUT_BYTES;
 
-  function writeUtf8(str) {
+  function writeUtf8(str, limitBytes = MAX_WASM_INPUT_BYTES) {
     const encoded = encoder.encode(str);
-    if (encoded.byteLength > MAX_WASM_INPUT_BYTES) {
-      throw new RangeError("WASM_INPUT_TOO_LARGE: payload exceeds 1 MiB limit");
+    if (encoded.byteLength > limitBytes) {
+      throw new RangeError(
+        `WASM_INPUT_TOO_LARGE: payload (${encoded.byteLength} bytes) exceeds ${limitBytes} byte limit`,
+      );
     }
     if (encoded.byteLength === 0) {
       return { ptr: 0, len: 0 };
@@ -149,12 +340,12 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     );
   }
 
-  function callSingleJson(fn, payload) {
+  function callSingleJson(fn, payload, limitBytes = MAX_WASM_INPUT_BYTES) {
     if (typeof fn !== "function") {
-      throw new Error("WASM_EXPORT_MISSING: rebuild sqlward_wasm.wasm >= 0.3.0");
+      throw new Error("WASM_EXPORT_MISSING: rebuild sqlward_wasm.wasm >= 0.3.1");
     }
     const json = typeof payload === "string" ? payload : JSON.stringify(payload);
-    const buf = writeUtf8(json);
+    const buf = writeUtf8(json, limitBytes);
     try {
       const rc = fn(buf.ptr, buf.len);
       const text = readLastResult();
@@ -168,6 +359,7 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
   return {
     promoted: true,
     maxInputBytes: Number(wasmMaxInputBytes()),
+    maxDbtInputBytes: maxDbtBytes,
     versionInfo() {
       if (typeof ex.sw_wasm_version_info !== "function") {
         return { version: CONTRACT_VERSION, promoted: true, sqlParseInWasm: false };
@@ -192,8 +384,26 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     bind(request) {
       return callSingleJson(ex.sw_wasm_bind, request);
     },
-    analyzeDbt(request) {
-      return callSingleJson(ex.sw_wasm_dbt_analyze, request);
+    analyzeDbt(request, options = {}) {
+      const { slim = true } = options;
+      let payload = request;
+      if (slim && request && typeof request === "object" && !Array.isArray(request)) {
+        const prepared = { ...request };
+        if (prepared.manifest !== undefined) {
+          prepared.manifest = slimDbtManifest(prepared.manifest);
+        }
+        if (prepared.catalog !== undefined && prepared.catalog !== null) {
+          prepared.catalog = slimDbtCatalog(prepared.catalog);
+        }
+        payload = prepared;
+      }
+      return callSingleJson(ex.sw_wasm_dbt_analyze, payload, maxDbtBytes);
+    },
+    diffDbt(request) {
+      return callSingleJson(ex.sw_wasm_dbt_diff, request, maxDbtBytes);
+    },
+    impactDbt(request) {
+      return callSingleJson(ex.sw_wasm_dbt_impact, request, maxDbtBytes);
     },
     profileOmop(request) {
       return callSingleJson(ex.sw_wasm_omop_profile, request);
@@ -270,10 +480,14 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
 
 /**
  * Execute WASM analysis inside a terminable worker thread (`AbortSignal` + `timeoutMs`).
+ * Worker exits after each call so WASM linear memory is fully reclaimed by the OS.
  */
 export function runWasmWorker(operation, payload, options = {}) {
   const { timeoutMs = 5000, signal, wasmPath = defaultWasmPath() } = options;
   const workerScript = path.join(__dirname, "wasm-worker.js");
+  const isDbtOp =
+    operation === "analyzeDbt" || operation === "diffDbt" || operation === "impactDbt";
+  const maxBytes = isDbtOp ? MAX_WASM_DBT_INPUT_BYTES : MAX_WASM_INPUT_BYTES;
 
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -286,13 +500,14 @@ export function runWasmWorker(operation, payload, options = {}) {
         : typeof payload?.edges === "string"
           ? payload.edges
           : JSON.stringify(payload ?? {});
-    if (Buffer.byteLength(rawJson, "utf8") > MAX_WASM_INPUT_BYTES) {
-      reject(new RangeError("WASM_INPUT_TOO_LARGE: payload exceeds 1 MiB limit"));
+    if (Buffer.byteLength(rawJson, "utf8") > maxBytes) {
+      reject(new RangeError(`WASM_INPUT_TOO_LARGE: payload exceeds ${maxBytes} byte limit`));
       return;
     }
 
     const worker = new Worker(workerScript, {
       workerData: { operation, payload, wasmPath },
+      execArgv: [],
     });
     let settled = false;
     let cancelReason = null;
@@ -336,4 +551,223 @@ export function runWasmWorker(operation, payload, options = {}) {
       }
     });
   });
+}
+
+/**
+ * Analyze an arbitrarily large dbt project in pure WASM via lossless manifest slimming
+ * plus automatic chunked SQL inference (optional per-batch Worker isolation so WASM
+ * linear memory never accumulates across batches).
+ */
+export async function analyzeDbtBatched(request, options = {}) {
+  const {
+    wasmPath = defaultWasmPath(),
+    batchSize = 50,
+    maxBatchBytes = 4 * 1_048_576,
+    useWorker = true,
+    timeoutMs = 30_000,
+    signal,
+  } = options;
+
+  if (!request || typeof request !== "object" || Array.isArray(request)) {
+    throw new TypeError("INVALID_REQUEST: analyzeDbtBatched requires a request object");
+  }
+  const parsedManifest = parseJsonObjectInput(request.manifest, "manifest");
+  const slimmedFull = slimDbtManifest(parsedManifest, { includeCompiledCode: true });
+  const slimmedCatalog =
+    request.catalog !== undefined && request.catalog !== null
+      ? slimDbtCatalog(request.catalog)
+      : null;
+
+  const analyzeSql = request.analyze_sql ?? request.analyzeSql ?? true;
+  const sqlModelIds = [];
+  if (analyzeSql && slimmedFull.nodes && typeof slimmedFull.nodes === "object") {
+    for (const [uid, entry] of Object.entries(slimmedFull.nodes)) {
+      const rtype = entry.resource_type || "model";
+      const isEph = entry.config?.materialized === "ephemeral";
+      const sql = entry.compiled_code || entry.compiled_sql;
+      if (rtype === "model" && !isEph && typeof sql === "string" && sql.trim().length > 0) {
+        sqlModelIds.push(uid);
+      }
+    }
+  }
+  sqlModelIds.sort();
+
+  const {
+    manifest: _m,
+    catalog: _c,
+    analyzeSql: _as1,
+    analyze_sql: _as2,
+    runResults: reqRunResultsCamel,
+    run_results: reqRunResultsSnake,
+    modelIds: _mi1,
+    model_ids: _mi2,
+    ...restReq
+  } = request;
+  const runResultsVal = reqRunResultsSnake ?? reqRunResultsCamel ?? null;
+
+  const baseReq = {
+    ...restReq,
+    manifest: slimmedFull,
+    ...(slimmedCatalog !== null ? { catalog: slimmedCatalog } : {}),
+    ...(runResultsVal !== null ? { run_results: runResultsVal } : {}),
+    analyze_sql: analyzeSql,
+  };
+
+  const singleBytes = Buffer.byteLength(JSON.stringify(baseReq), "utf8");
+  const execOne = async (payload) => {
+    if (useWorker) {
+      return runWasmWorker("analyzeDbt", payload, { wasmPath, timeoutMs, signal });
+    }
+    const wasm = await instantiateWasm(wasmPath);
+    return wasm.analyzeDbt(payload, { slim: false });
+  };
+
+  if (!analyzeSql || (sqlModelIds.length <= batchSize && singleBytes <= maxBatchBytes)) {
+    return execOne(baseReq);
+  }
+
+  // Pass 1: DAG skeleton without compiled_code (fast, tiny linear memory footprint)
+  const skeletonManifest = slimDbtManifest(parsedManifest, { includeCompiledCode: false });
+  const skeleton = await execOne({
+    ...restReq,
+    manifest: skeletonManifest,
+    ...(slimmedCatalog !== null ? { catalog: slimmedCatalog } : {}),
+    ...(runResultsVal !== null ? { run_results: runResultsVal } : {}),
+    analyze_sql: false,
+  });
+
+  // Pass 2: Partition SQL models into bounded batches (both count & byte capped)
+  const batches = [];
+  let current = [];
+  let currentSqlBytes = 0;
+  const skeletonBytes = Buffer.byteLength(JSON.stringify(skeletonManifest), "utf8");
+  const catalogBytes = slimmedCatalog
+    ? Buffer.byteLength(JSON.stringify(slimmedCatalog), "utf8")
+    : 0;
+  const fixedOverhead = skeletonBytes + catalogBytes + 16_384;
+  const sqlBudgetPerBatch = Math.max(256 * 1024, maxBatchBytes - fixedOverhead);
+
+  for (const uid of sqlModelIds) {
+    const sqlLen = Buffer.byteLength(slimmedFull.nodes[uid].compiled_code || "", "utf8");
+    if (
+      current.length > 0 &&
+      (current.length >= batchSize || currentSqlBytes + sqlLen > sqlBudgetPerBatch)
+    ) {
+      batches.push(current);
+      current = [];
+      currentSqlBytes = 0;
+    }
+    current.push(uid);
+    currentSqlBytes += sqlLen;
+  }
+  if (current.length > 0) batches.push(current);
+
+  const inferredMap = new Map();
+  const diagMap = new Map();
+  const scopeMap = new Map();
+  const nodePatchMap = new Map();
+
+  for (const d of skeleton.diagnostics || []) {
+    diagMap.set(`${d.code}|${d.severity}|${d.scope_id ?? ""}|${d.message}`, d);
+  }
+
+  for (const batchIds of batches) {
+    const batchManifest = slimDbtManifest(parsedManifest, {
+      includeCompiledCode: true,
+      onlyModelIds: batchIds,
+    });
+    const part = await execOne({
+      ...restReq,
+      manifest: batchManifest,
+      ...(slimmedCatalog !== null ? { catalog: slimmedCatalog } : {}),
+      run_results: null,
+      sources: null,
+      analyze_sql: true,
+      model_ids: batchIds,
+    });
+
+    for (const e of part.edges?.inferred || []) {
+      const k = JSON.stringify([
+        e.from_node,
+        e.from_relation,
+        e.from_column,
+        e.to_node,
+        e.to_relation,
+        e.to_column,
+        e.relation,
+        e.detail,
+        e.reason,
+        e.masking_applied,
+      ]);
+      inferredMap.set(k, e);
+    }
+    for (const d of part.diagnostics || []) {
+      diagMap.set(`${d.code}|${d.severity}|${d.scope_id ?? ""}|${d.message}`, d);
+    }
+    for (const s of part.completeness?.scopes || []) {
+      scopeMap.set(s.scope_id, s);
+    }
+    for (const n of part.nodes || []) {
+      if (batchIds.includes(n.unique_id)) {
+        nodePatchMap.set(n.unique_id, {
+          compiled_sql_sha256: n.compiled_sql_sha256,
+          ephemeral_resolution: n.ephemeral_resolution,
+        });
+      }
+    }
+  }
+
+  // Merge deterministically back into skeleton
+  const mergedNodes = (skeleton.nodes || []).map((n) => {
+    const patch = nodePatchMap.get(n.unique_id);
+    return patch ? { ...n, ...patch } : n;
+  });
+  const mergedInferred = [...inferredMap.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([, v]) => v);
+  const mergedDiagnostics = [...diagMap.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([, v]) => v);
+  const mergedScopes = [...scopeMap.values()].sort((a, b) =>
+    a.scope_id < b.scope_id ? -1 : a.scope_id > b.scope_id ? 1 : 0,
+  );
+
+  const hasErrors = mergedDiagnostics.some((d) => d.severity === "ERROR");
+  const hasInconclusive =
+    mergedScopes.some((s) => s.level === "inconclusive") ||
+    mergedDiagnostics.some((d) => d.severity === "INCONCLUSIVE");
+  const catalogPresent = Boolean(skeleton.completeness?.catalog_present);
+  const capabilityGaps = catalogPresent ? [] : ["CATALOG_ABSENT"];
+
+  const mergedEdges = {
+    declared: skeleton.edges?.declared || [],
+    inferred: mergedInferred,
+  };
+  const mergedCompleteness = {
+    ...skeleton.completeness,
+    overall: hasInconclusive ? "inconclusive" : catalogPresent ? "complete" : "partial",
+    requires_caller_acceptance: hasInconclusive || !catalogPresent,
+    capability_gaps: capabilityGaps,
+    scopes: mergedScopes,
+  };
+  const snapshotHash = canonicalSha256Hex([mergedNodes, mergedEdges, skeleton.observed]);
+  const evidenceHash = canonicalSha256Hex([
+    skeleton.artifacts,
+    snapshotHash,
+    mergedCompleteness,
+    mergedDiagnostics,
+    skeleton.adapter_version,
+  ]);
+
+  return {
+    ...skeleton,
+    status: hasErrors ? "ERROR" : hasInconclusive ? "INCONCLUSIVE" : "OK",
+    snapshot_id: `sha256:${snapshotHash}`,
+    nodes: mergedNodes,
+    edges: mergedEdges,
+    completeness: mergedCompleteness,
+    diagnostics: mergedDiagnostics,
+    evidence_id: `sha256:${evidenceHash}`,
+    protected_decision_allowed: !hasErrors && !hasInconclusive && catalogPresent,
+  };
 }

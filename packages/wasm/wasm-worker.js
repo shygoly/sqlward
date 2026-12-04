@@ -29,6 +29,10 @@ async function main() {
     result = wasm.bind(payload);
   } else if (operation === "analyzeDbt") {
     result = wasm.analyzeDbt(payload);
+  } else if (operation === "diffDbt") {
+    result = wasm.diffDbt(payload);
+  } else if (operation === "impactDbt") {
+    result = wasm.impactDbt(payload);
   } else if (operation === "profileOmop") {
     result = wasm.profileOmop(payload);
   } else if (operation === "analyzeMappingImpact") {

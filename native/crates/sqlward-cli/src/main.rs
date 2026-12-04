@@ -13,7 +13,10 @@ use serde_json::{json, Value};
 use sqlward_adapter_polyglot::{AnalyzeOptions, ADAPTER_VERSION, UPSTREAM_PIN};
 use sqlward_adapters::{
     bind::{build_binding_report, BindingReportRequest},
-    dbt::{analyze_dbt_project, DbtProjectAnalysisRequest},
+    dbt::{
+        analyze_dbt_project, diff_dbt_snapshots, impact_dbt_node, DbtDiffRequest, DbtImpactRequest,
+        DbtProjectAnalysisRequest, DBT_CONTRACT_VERSION,
+    },
     interop::{verify_local_entitlement, EntitlementVerifyRequest},
     omop::{
         analyze_mapping_impact, profile_omop_lineage, MappingImpactRequest, OmopProfileRequest,
@@ -70,6 +73,16 @@ fn main() -> ExitCode {
             args.remove(0);
             cmd_json_adapter::<DbtProjectAnalysisRequest, _, _>(&args, analyze_dbt_project)
         }
+        "dbt-diff" => {
+            args.remove(0);
+            cmd_json_adapter::<DbtDiffRequest, _, _>(&args, |r| {
+                Ok(diff_dbt_snapshots(&r.base, &r.head))
+            })
+        }
+        "dbt-impact" => {
+            args.remove(0);
+            cmd_json_adapter::<DbtImpactRequest, _, _>(&args, impact_dbt_node)
+        }
         "omop-profile" => {
             args.remove(0);
             cmd_json_adapter::<OmopProfileRequest, _, _>(&args, profile_omop_lineage)
@@ -94,7 +107,7 @@ fn main() -> ExitCode {
         "mcp-stdio" => cmd_mcp_stdio(),
         _ => {
             eprintln!(
-                "usage: sqlward version | analyze | parse-column | bind | dbt | omop-profile | mapping-impact | robot-impact | interop-verify | policy-eval | receipt-verify | workflow-verify | analyze-json | serve --bind <addr> | mcp-stdio"
+                "usage: sqlward version | analyze | parse-column | bind | dbt | dbt-diff | dbt-impact | omop-profile | mapping-impact | robot-impact | interop-verify | policy-eval | receipt-verify | workflow-verify | analyze-json | serve --bind <addr> [--max-dbt-body-bytes <n>] | mcp-stdio"
             );
             ExitCode::from(2)
         }
@@ -275,12 +288,22 @@ fn cmd_analyze_json() -> ExitCode {
 
 fn cmd_serve(args: &[String]) -> ExitCode {
     let mut bind = "127.0.0.1:8787".to_string();
+    let mut max_dbt_body_bytes: usize = 32 * 1024 * 1024;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--bind" => {
                 i += 1;
                 bind = args.get(i).cloned().unwrap_or(bind);
+            }
+            "--max-dbt-body-bytes" => {
+                i += 1;
+                if let Some(v) = args.get(i).and_then(|s| s.parse::<usize>().ok()) {
+                    max_dbt_body_bytes = v;
+                } else {
+                    eprintln!("invalid --max-dbt-body-bytes");
+                    return ExitCode::from(2);
+                }
             }
             other => {
                 eprintln!("unknown arg: {other}");
@@ -297,12 +320,12 @@ fn cmd_serve(args: &[String]) -> ExitCode {
         }
     };
     eprintln!(
-        "sqlward serve on http://{bind} (PROMOTED v{ADAPTER_VERSION}; POST /v1/parse/column; GET /v1/dialects|/v1/contract|/health)"
+        "sqlward serve on http://{bind} (PROMOTED v{ADAPTER_VERSION}; POST /v1/parse/column|/v1/dbt/analyze|/v1/dbt/diff|/v1/dbt/impact; GET /v1/dialects|/v1/contract|/health)"
     );
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {
-                if let Err(e) = handle_http(s) {
+                if let Err(e) = handle_http(s, max_dbt_body_bytes) {
                     eprintln!("request error: {e}");
                 }
             }
@@ -312,20 +335,58 @@ fn cmd_serve(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn handle_http(mut stream: TcpStream) -> Result<(), String> {
-    let mut buf = vec![0u8; 64 * 1024];
-    let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
-    let head = String::from_utf8_lossy(&buf[..n]);
-    let (header, body_start) = head
-        .split_once("\r\n\r\n")
-        .ok_or_else(|| "incomplete headers".to_string())?;
-    let mut body = body_start.as_bytes().to_vec();
+fn handle_http(mut stream: TcpStream, max_dbt_body_bytes: usize) -> Result<(), String> {
+    let mut raw = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 8192];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("incomplete headers".to_string());
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        if raw.len() > 64 * 1024 {
+            return write_json(
+                &mut stream,
+                431,
+                &json!({"status":"ERROR","code":"HEADER_TOO_LARGE","message":"headers exceed 64 KiB"}).to_string(),
+            );
+        }
+    };
+    let header = String::from_utf8_lossy(&raw[..header_end]).to_string();
+    let mut body = raw[(header_end + 4)..].to_vec();
+    let request_line = header.lines().next().unwrap_or("");
+    let path = request_line.split_whitespace().nth(1).unwrap_or("/");
+
+    let is_dbt_route = request_line.starts_with("POST ")
+        && matches!(path, "/v1/dbt/analyze" | "/v1/dbt/diff" | "/v1/dbt/impact");
+    let http_limits = WorkerLimits::default();
+    let max_body_bytes = if is_dbt_route {
+        max_dbt_body_bytes
+    } else {
+        http_limits.max_http_body_bytes
+    };
+
     let content_length = header.lines().find_map(|l| {
         let l = l.to_ascii_lowercase();
         l.strip_prefix("content-length:")
             .and_then(|v| v.trim().parse::<usize>().ok())
     });
     if let Some(cl) = content_length {
+        if cl > max_body_bytes {
+            return write_json(
+                &mut stream,
+                413,
+                &json!({
+                    "status":"ERROR",
+                    "code":"PAYLOAD_TOO_LARGE",
+                    "message":"request body exceeds limit"
+                })
+                .to_string(),
+            );
+        }
         while body.len() < cl {
             let mut more = vec![0u8; 64 * 1024];
             let m = stream.read(&mut more).map_err(|e| e.to_string())?;
@@ -333,11 +394,21 @@ fn handle_http(mut stream: TcpStream) -> Result<(), String> {
                 break;
             }
             body.extend_from_slice(&more[..m]);
+            if body.len() > max_body_bytes {
+                return write_json(
+                    &mut stream,
+                    413,
+                    &json!({
+                        "status":"ERROR",
+                        "code":"PAYLOAD_TOO_LARGE",
+                        "message":"request body exceeds limit"
+                    })
+                    .to_string(),
+                );
+            }
         }
         body.truncate(cl);
     }
-    let request_line = header.lines().next().unwrap_or("");
-    let path = request_line.split_whitespace().nth(1).unwrap_or("/");
 
     if request_line.starts_with("GET ") && matches!(path, "/health" | "/v1/health") {
         return write_json(
@@ -361,6 +432,51 @@ fn handle_http(mut stream: TcpStream) -> Result<(), String> {
         return write_json(&mut stream, 200, &contract_payload().to_string());
     }
 
+    if is_dbt_route {
+        if body.len() > max_body_bytes {
+            return write_json(
+                &mut stream,
+                413,
+                &json!({
+                    "status":"ERROR",
+                    "code":"PAYLOAD_TOO_LARGE",
+                    "message":"request body exceeds limit"
+                })
+                .to_string(),
+            );
+        }
+        let result_json = match path {
+            "/v1/dbt/analyze" => serde_json::from_slice::<DbtProjectAnalysisRequest>(&body)
+                .map_err(|e| format!("VALIDATION_ERROR: {e}"))
+                .and_then(|req| analyze_dbt_project(&req))
+                .and_then(|res| serde_json::to_string(&res).map_err(|e| e.to_string())),
+            "/v1/dbt/diff" => serde_json::from_slice::<DbtDiffRequest>(&body)
+                .map_err(|e| format!("VALIDATION_ERROR: {e}"))
+                .and_then(|req| {
+                    serde_json::to_string(&diff_dbt_snapshots(&req.base, &req.head))
+                        .map_err(|e| e.to_string())
+                }),
+            "/v1/dbt/impact" => serde_json::from_slice::<DbtImpactRequest>(&body)
+                .map_err(|e| format!("VALIDATION_ERROR: {e}"))
+                .and_then(|req| impact_dbt_node(&req))
+                .and_then(|res| serde_json::to_string(&res).map_err(|e| e.to_string())),
+            _ => unreachable!(),
+        };
+        return match result_json {
+            Ok(out) => write_json(&mut stream, 200, &out),
+            Err(msg) => write_json(
+                &mut stream,
+                422,
+                &json!({
+                    "status": "ERROR",
+                    "code": "DBT_ANALYSIS_ERROR",
+                    "message": msg
+                })
+                .to_string(),
+            ),
+        };
+    }
+
     let is_parse = request_line.starts_with("POST ")
         && matches!(
             path,
@@ -373,12 +489,11 @@ fn handle_http(mut stream: TcpStream) -> Result<(), String> {
             &json!({
                 "status":"ERROR",
                 "code":"NOT_FOUND",
-                "message":"use POST /v1/parse/column"
+                "message":"use POST /v1/parse/column or POST /v1/dbt/analyze"
             })
             .to_string(),
         );
     }
-    let http_limits = WorkerLimits::default();
     if body.len() > http_limits.max_http_body_bytes {
         return write_json(
             &mut stream,
@@ -500,6 +615,8 @@ fn contract_payload() -> Value {
     json!({
         "contractVersion": "1.0.0",
         "evidenceVersion": "1.2",
+        "dbtContractVersion": DBT_CONTRACT_VERSION,
+        "dbtEndpoints": ["/v1/dbt/analyze", "/v1/dbt/diff", "/v1/dbt/impact"],
         "parserVersion": ADAPTER_VERSION,
         "dialects": ["postgres","mysql","doris","starrocks","oracle","spark","hive","tsql"],
         "profiles": ["private", "public"]

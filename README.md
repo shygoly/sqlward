@@ -1,7 +1,7 @@
 # SqlWard
 
 Offline, deterministic, evidence-aware column-level SQL lineage and security
-guardrail engine — **100% Pure Rust + WebAssembly (`v0.3.0`, zero Python
+guardrail engine — **100% Pure Rust + WebAssembly (`v0.3.1`, zero Python
 runtime)**.
 
 > **Apache-2.0 Open Source · Zero SQL Execution · Zero Python Dependency**
@@ -42,14 +42,16 @@ cargo build --release -p sqlward-cli --locked
 # Analyze column-level lineage
 ./target/release/sqlward analyze --dialect postgres --sql-file query.sql
 
-# Schema binding, dbt project analysis, OMOP mapping impact, robot artifact impact
+# Schema binding, dbt project analysis / diff / impact, OMOP mapping impact, robot artifact impact
 ./target/release/sqlward bind --request-file request.json
 ./target/release/sqlward dbt --request-file dbt-request.json
+./target/release/sqlward dbt-diff --request-file dbt-diff.json
+./target/release/sqlward dbt-impact --request-file dbt-impact.json
 ./target/release/sqlward mapping-impact --request-file omop-impact.json
 ./target/release/sqlward robot-impact --request-file robot-impact.json
 
-# Start local HTTP server (binds 127.0.0.1 by default)
-./target/release/sqlward serve --bind 127.0.0.1:8787
+# Start local HTTP server (POST /v1/parse/column, /v1/dbt/{analyze,diff,impact}; 32 MiB dbt body limit)
+./target/release/sqlward serve --bind 127.0.0.1:8787 --max-dbt-body-bytes 33554432
 
 # Start read-only JSON-RPC MCP stdio server (never executes SQL)
 ./target/release/sqlward mcp-stdio
@@ -69,14 +71,20 @@ SQLWARD_WASM_PATH=../../native/target/wasm32-unknown-unknown/release/sqlward_was
 ```
 
 ```js
-import { loadSqlwardWasm } from "@sqlward/wasm";
+import { instantiateWasm, analyzeDbtBatched } from "@sqlward/wasm";
 
-const sw = await loadSqlwardWasm("./sqlward_wasm.wasm");
+const sw = await instantiateWasm("./sqlward_wasm.wasm");
 
 const lineage = sw.parseColumn({
   dialect: "postgres",
   sql: "INSERT INTO dws.orders (id, net) SELECT id, amount - discount FROM ods.orders",
 });
+
+// Full dbt-project-analysis/v1 with lossless manifest slimming + automatic Worker batching
+const dbtSnapshot = await analyzeDbtBatched(
+  { manifest: manifestJsonStringOrObject, catalog: catalogJsonOrObject },
+  { wasmPath: "./sqlward_wasm.wasm", batchSize: 50, useWorker: true },
+);
 
 const decision = sw.evaluatePolicy({
   dialect: "postgres",

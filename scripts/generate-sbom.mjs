@@ -81,7 +81,7 @@ const sbom = {
       type: "application",
       "bom-ref": "sqlward-workspace",
       name: "sqlward",
-      version: "0.3.0",
+      version: "0.3.1",
       licenses: [{ license: { id: "Apache-2.0" } }],
       properties: [
         { name: "sqlward:cargoLockSha256", value: lockSha },
@@ -99,7 +99,7 @@ const sbom = {
 };
 
 mkdirSync(outDir, { recursive: true });
-const sbomPath = join(outDir, "sqlward-0.3.0.cdx.json");
+const sbomPath = join(outDir, "sqlward-0.3.1.cdx.json");
 const sbomText = JSON.stringify(sbom, null, 2) + "\n";
 writeFileSync(sbomPath, sbomText, "utf8");
 const sbomSha = createHash("sha256").update(sbomText).digest("hex");

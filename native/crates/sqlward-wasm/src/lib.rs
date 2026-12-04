@@ -17,7 +17,10 @@ use sqlward_adapter_polyglot::{
 };
 use sqlward_adapters::{
     bind::{build_binding_report, BindingReportRequest},
-    dbt::{analyze_dbt_project, DbtProjectAnalysisRequest},
+    dbt::{
+        analyze_dbt_project, diff_dbt_snapshots, impact_dbt_node, DbtDiffRequest, DbtImpactRequest,
+        DbtProjectAnalysisRequest,
+    },
     interop::{verify_local_entitlement, EntitlementVerifyRequest},
     omop::{
         analyze_mapping_impact, profile_omop_lineage, MappingImpactRequest, OmopProfileRequest,
@@ -42,8 +45,9 @@ use std::collections::BTreeMap;
 use std::slice;
 use wasm_bindgen::prelude::*;
 
-pub const WASM_VERSION: &str = "0.3.0";
-pub const MAX_WASM_INPUT_BYTES: usize = 1_048_576; // 1 MiB ceiling for WASM payloads
+pub const WASM_VERSION: &str = "0.3.1";
+pub const MAX_WASM_INPUT_BYTES: usize = 1_048_576; // 1 MiB ceiling for single-SQL WASM payloads
+pub const MAX_WASM_DBT_INPUT_BYTES: usize = 8 * 1_048_576; // 8 MiB ceiling for slimmed/batched dbt payloads
 
 thread_local! {
     static LAST_RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -73,6 +77,7 @@ pub fn version_info_json() -> String {
         "adapterVersion": ADAPTER_VERSION,
         "upstreamPin": UPSTREAM_PIN,
         "maxInputBytes": MAX_WASM_INPUT_BYTES,
+        "maxDbtInputBytes": MAX_WASM_DBT_INPUT_BYTES,
         "sqlParseInWasm": true,
         "pythonRequired": false,
         "promoted": true,
@@ -325,18 +330,33 @@ pub fn verify_workflow_bounded(bundle_json: &str) -> Result<String, String> {
     serde_json::to_string(&val).map_err(|e| e.to_string())
 }
 
+pub fn dispatch_adapter_with_limit<Req, Resp, F>(
+    req_json: &str,
+    max_bytes: usize,
+    f: F,
+) -> Result<String, String>
+where
+    Req: for<'de> Deserialize<'de>,
+    Resp: serde::Serialize,
+    F: FnOnce(&Req) -> Result<Resp, String>,
+{
+    if req_json.len() > max_bytes {
+        return Err(format!(
+            "WASM_INPUT_TOO_LARGE: request exceeds {max_bytes} byte limit"
+        ));
+    }
+    let req: Req = serde_json::from_str(req_json).map_err(|e| format!("request json: {e}"))?;
+    let resp = f(&req)?;
+    serde_json::to_string(&resp).map_err(|e| e.to_string())
+}
+
 pub fn dispatch_adapter_bounded<Req, Resp, F>(req_json: &str, f: F) -> Result<String, String>
 where
     Req: for<'de> Deserialize<'de>,
     Resp: serde::Serialize,
     F: FnOnce(&Req) -> Result<Resp, String>,
 {
-    if req_json.len() > MAX_WASM_INPUT_BYTES {
-        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
-    }
-    let req: Req = serde_json::from_str(req_json).map_err(|e| format!("request json: {e}"))?;
-    let resp = f(&req)?;
-    serde_json::to_string(&resp).map_err(|e| e.to_string())
+    dispatch_adapter_with_limit(req_json, MAX_WASM_INPUT_BYTES, f)
 }
 
 #[wasm_bindgen]
@@ -394,13 +414,18 @@ pub extern "C" fn sw_wasm_max_input_bytes() -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn sw_wasm_max_dbt_input_bytes() -> usize {
+    MAX_WASM_DBT_INPUT_BYTES
+}
+
+#[no_mangle]
 pub extern "C" fn lk_wasm_max_input_bytes() -> usize {
     sw_wasm_max_input_bytes()
 }
 
 #[no_mangle]
 pub extern "C" fn sw_wasm_alloc(len: usize) -> *mut u8 {
-    if len == 0 || len > MAX_WASM_INPUT_BYTES * 2 {
+    if len == 0 || len > MAX_WASM_DBT_INPUT_BYTES * 2 {
         return std::ptr::null_mut();
     }
     let mut buf = Vec::with_capacity(len);
@@ -467,12 +492,14 @@ unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
     std::str::from_utf8(bytes).map_err(|e| format!("invalid utf-8: {e}"))
 }
 
-unsafe fn run_single_json<F>(ptr: *const u8, len: usize, f: F) -> i32
+unsafe fn run_single_json_with_limit<F>(ptr: *const u8, len: usize, max_bytes: usize, f: F) -> i32
 where
     F: FnOnce(&str) -> Result<String, String>,
 {
-    if len > MAX_WASM_INPUT_BYTES {
-        set_last_result(b"WASM_INPUT_TOO_LARGE: payload exceeds 1 MiB limit".to_vec());
+    if len > max_bytes {
+        set_last_result(
+            format!("WASM_INPUT_TOO_LARGE: payload exceeds {max_bytes} byte limit").into_bytes(),
+        );
         return 1;
     }
     match read_utf8(ptr, len).and_then(f) {
@@ -485,6 +512,13 @@ where
             1
         }
     }
+}
+
+unsafe fn run_single_json<F>(ptr: *const u8, len: usize, f: F) -> i32
+where
+    F: FnOnce(&str) -> Result<String, String>,
+{
+    run_single_json_with_limit(ptr, len, MAX_WASM_INPUT_BYTES, f)
 }
 
 /// # Safety
@@ -542,8 +576,36 @@ pub unsafe extern "C" fn sw_wasm_bind(ptr: *const u8, len: usize) -> i32 {
 /// `ptr` must point to `len` valid bytes in WASM linear memory.
 #[no_mangle]
 pub unsafe extern "C" fn sw_wasm_dbt_analyze(ptr: *const u8, len: usize) -> i32 {
-    run_single_json(ptr, len, |s| {
-        dispatch_adapter_bounded::<DbtProjectAnalysisRequest, _, _>(s, analyze_dbt_project)
+    run_single_json_with_limit(ptr, len, MAX_WASM_DBT_INPUT_BYTES, |s| {
+        dispatch_adapter_with_limit::<DbtProjectAnalysisRequest, _, _>(
+            s,
+            MAX_WASM_DBT_INPUT_BYTES,
+            analyze_dbt_project,
+        )
+    })
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_dbt_diff(ptr: *const u8, len: usize) -> i32 {
+    run_single_json_with_limit(ptr, len, MAX_WASM_DBT_INPUT_BYTES, |s| {
+        dispatch_adapter_with_limit::<DbtDiffRequest, _, _>(s, MAX_WASM_DBT_INPUT_BYTES, |r| {
+            Ok(diff_dbt_snapshots(&r.base, &r.head))
+        })
+    })
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_dbt_impact(ptr: *const u8, len: usize) -> i32 {
+    run_single_json_with_limit(ptr, len, MAX_WASM_DBT_INPUT_BYTES, |s| {
+        dispatch_adapter_with_limit::<DbtImpactRequest, _, _>(
+            s,
+            MAX_WASM_DBT_INPUT_BYTES,
+            impact_dbt_node,
+        )
     })
 }
 

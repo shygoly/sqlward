@@ -2,19 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  analyzeDbtBatched,
   compareEdges,
   defaultWasmPath,
   instantiateWasm,
   runWasmWorker,
+  slimDbtManifest,
   PROMOTED,
   CONTRACT_VERSION,
   MAX_WASM_INPUT_BYTES,
+  MAX_WASM_DBT_INPUT_BYTES,
 } from "../index.js";
 
-test("v0.3.0 pure-Rust WASM contract is promoted and bounds are declared", () => {
+test("v0.3.1 pure-Rust WASM contract is promoted and bounds are declared", () => {
   assert.equal(PROMOTED, true);
-  assert.equal(CONTRACT_VERSION, "0.3.0");
+  assert.equal(CONTRACT_VERSION, "0.3.1");
   assert.equal(MAX_WASM_INPUT_BYTES, 1_048_576);
+  assert.equal(MAX_WASM_DBT_INPUT_BYTES, 8 * 1_048_576);
 });
 
 test("compareEdges matches shared fixture shape", () => {
@@ -52,9 +56,11 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   const wasm = await instantiateWasm(wasmPath);
   assert.equal(wasm.promoted, true);
   assert.equal(wasm.maxInputBytes, MAX_WASM_INPUT_BYTES);
+  assert.equal(wasm.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
 
   const info = wasm.versionInfo();
-  assert.equal(info.version, "0.3.0");
+  assert.equal(info.version, "0.3.1");
+  assert.equal(info.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
   assert.equal(info.sqlParseInWasm, true);
   assert.equal(info.pythonRequired, false);
   assert.equal(info.promoted, true);
@@ -106,25 +112,132 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   assert.equal(bound.contractVersion, "binding-report/v1");
   assert.equal(bound.status, "OK");
 
-  const dbtSnap = wasm.analyzeDbt({
-    manifest: {
-      metadata: { adapter_type: "postgres" },
-      sources: { "source.p.raw.orders": { resource_type: "source", name: "orders", schema: "raw" } },
-      nodes: {
-        "model.p.stg_orders": {
-          resource_type: "model",
-          name: "stg_orders",
-          schema: "stg",
-          depends_on: { nodes: ["source.p.raw.orders"] },
-          compiled_code: "SELECT id, amount FROM raw.orders",
-        },
+  const fullDbtManifest = {
+    metadata: {
+      dbt_schema_version: "https://schemas.getdbt.com/dbt/manifest/v12.json",
+      dbt_version: "1.8.0",
+      adapter_type: "postgres",
+      project_id: "proj-wasm",
+      invocation_id: "inv-wasm-1",
+    },
+    macros: { "macro.p.huge": { macro_sql: "x".repeat(40_000) } },
+    docs: { "doc.p.huge": { block_contents: "d".repeat(40_000) } },
+    sources: {
+      "source.p.raw.orders": {
+        unique_id: "source.p.raw.orders",
+        resource_type: "source",
+        name: "orders",
+        database: "dw",
+        schema: "raw",
+        description: "desc".repeat(2000),
       },
     },
+    nodes: {
+      "model.p.eph_clean": {
+        unique_id: "model.p.eph_clean",
+        resource_type: "model",
+        name: "eph_clean",
+        database: "dw",
+        schema: "stg",
+        config: { materialized: "ephemeral" },
+        depends_on: { nodes: ["source.p.raw.orders"] },
+        compiled_code: "SELECT id, amount FROM raw.orders",
+        raw_code: "raw".repeat(4000),
+      },
+      "model.p.stg_orders": {
+        unique_id: "model.p.stg_orders",
+        resource_type: "model",
+        name: "stg_orders",
+        database: "dw",
+        schema: "stg",
+        config: { materialized: "view" },
+        depends_on: { nodes: ["model.p.eph_clean"] },
+        compiled_code: "SELECT id, amount FROM __dbt__cte__eph_clean",
+        raw_code: "raw".repeat(4000),
+      },
+      "model.p.fct_orders": {
+        unique_id: "model.p.fct_orders",
+        resource_type: "model",
+        name: "fct_orders",
+        database: "dw",
+        schema: "dws",
+        config: { materialized: "table" },
+        depends_on: { nodes: [] },
+        compiled_code: "SELECT id, SUM(amount) AS total_amount FROM stg.stg_orders GROUP BY id",
+      },
+    },
+    parent_map: {
+      "model.p.fct_orders": ["model.p.stg_orders"],
+    },
+  };
+
+  // Lossless manifest slimming slashes bloat (>90% reduction here) without losing lineage
+  const rawFullLen = JSON.stringify(fullDbtManifest).length;
+  const slimmedLen = JSON.stringify(slimDbtManifest(fullDbtManifest)).length;
+  assert.ok(slimmedLen * 10 < rawFullLen, `expected >90% slimming: ${slimmedLen} vs ${rawFullLen}`);
+
+  // Accepts raw JSON string manifest cleanly (never silently returns empty nodes!)
+  const dbtSnap = wasm.analyzeDbt({
+    manifest: JSON.stringify(fullDbtManifest),
     analyzeSql: true,
   });
-  assert.equal(dbtSnap.contractVersion, "dbt-project-analysis/v1");
-  assert.equal(dbtSnap.declaredEdges.length, 1);
-  assert.ok(dbtSnap.inferredEdges.length >= 2);
+  assert.equal(dbtSnap.contract_version, "dbt-project-analysis/v1");
+  assert.equal(dbtSnap.operation, "analyze");
+  assert.ok(dbtSnap.snapshot_id.startsWith("sha256:"));
+  assert.ok(dbtSnap.evidence_id.startsWith("sha256:"));
+  assert.equal(dbtSnap.nodes.length, 4);
+  assert.equal(dbtSnap.edges.declared.length, 3);
+  assert.ok(
+    dbtSnap.edges.declared.some(
+      (e) => e.reason === "MANIFEST_PARENT_MAP" && e.to_node === "model.p.fct_orders",
+    ),
+  );
+  assert.ok(
+    dbtSnap.edges.inferred.some(
+      (e) =>
+        e.to_node === "model.p.stg_orders" &&
+        e.from_node === "model.p.eph_clean" &&
+        e.reason === "RESOLVED_VIA_EPHEMERAL_CTE",
+    ),
+  );
+
+  // Fail-closed on non-object or invalid string manifest (never silently empty!)
+  assert.throws(() => wasm.analyzeDbt({ manifest: null }), /INVALID_ARTIFACT_JSON/);
+  assert.throws(() => wasm.analyzeDbt({ manifest: "/path/to/manifest.json" }), /INVALID_ARTIFACT_JSON/);
+  assert.throws(
+    () =>
+      wasm.analyzeDbt(
+        {
+          manifest: {
+            metadata: { dbt_schema_version: "https://schemas.getdbt.com/dbt/manifest/v99.json" },
+            nodes: {},
+          },
+        },
+        { slim: false },
+      ),
+    /UNSUPPORTED_ARTIFACT_SCHEMA_VERSION/,
+  );
+
+  // Automatic batched Worker analysis (batchSize: 1 forces multi-batch Workers!) matches single-shot
+  const batchedSnap = await analyzeDbtBatched(
+    { manifest: fullDbtManifest, analyzeSql: true },
+    { wasmPath, batchSize: 1, useWorker: true },
+  );
+  assert.equal(batchedSnap.nodes.length, dbtSnap.nodes.length);
+  assert.deepEqual(batchedSnap.edges.declared, dbtSnap.edges.declared);
+  assert.deepEqual(batchedSnap.edges.inferred, dbtSnap.edges.inferred);
+
+  // Standalone diffDbt & impactDbt inside WASM
+  const dbtDiff = wasm.diffDbt({ base: dbtSnap, head: batchedSnap });
+  assert.equal(dbtDiff.operation, "diff");
+  assert.equal(dbtDiff.added_nodes.length, 0);
+  const dbtImpact = wasm.impactDbt({
+    snapshot: dbtSnap,
+    origin_node: "source.p.raw.orders",
+    direction: "downstream",
+  });
+  assert.equal(dbtImpact.operation, "impact");
+  assert.equal(dbtImpact.impacted_nodes.length, 3);
 
   const mappingImpact = wasm.analyzeMappingImpact({
     baseRelease: {
