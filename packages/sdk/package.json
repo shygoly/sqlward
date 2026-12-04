@@ -39,5 +39,11 @@
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shygoly/sqlward.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/shygoly/sqlward"
 }

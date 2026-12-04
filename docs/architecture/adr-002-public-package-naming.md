@@ -37,3 +37,11 @@ Package and domain availability is a point-in-time observation, not a reservatio
 
 - Owner/legal: complete Class 9 / Class 42 trademark clearance and claim `sqlward` accounts/domains.
 - Owner/legal: finalize `LICENSE` file placement and authorize public M4 publication timing.
+
+## 2026-12-04 npm Registry Publication Addendum
+
+- Public npm packages are published under Suzhou DataTalk Information Technology's verified `@szdatatalk` organization scope alongside the unscoped `sqlward` convenience entry point:
+  - `@szdatatalk/sqlward` (core zero-Python WASM runtime for Node.js and `./browser`)
+  - `sqlward` (unscoped convenience re-export of `@szdatatalk/sqlward`)
+  - `@szdatatalk/sqlward-sdk` (typed zero-dependency TypeScript HTTP client)
+  - `@szdatatalk/sqlward-glue` (bounded Node.js CLI & dbt glue layer)

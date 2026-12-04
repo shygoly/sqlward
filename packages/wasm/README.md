@@ -1,13 +1,13 @@
 # `@szdatatalk/sqlward`
 
-Zero-Python, offline WebAssembly runtime for **SqlWard** (`v0.3.0`).
+Zero-Python, offline WebAssembly runtime for **SqlWard** (`v0.3.2`).
 
 Deterministic static SQL analysis with zero runtime dependencies and zero SQL execution:
 
 - **8 SQL dialects**: Postgres, MySQL, T-SQL, Oracle, Hive, Spark, Doris, StarRocks.
 - **Column-level lineage & impact**: `parseColumn`, `graphDigestFromEdges`, `impactDownstream`, `impactUpstream`.
-- **Security policy & replayable evidence**: `evaluatePolicy`, `verifyReceipt`, `verifyWorkflowEvidence`.
-- **Pure-Rust domain adapters**: `bind`, `analyzeDbt`, `profileOmop`, `analyzeMappingImpact`, `queryRobotImpact`, `verifyInterop`.
+- **Security policy & replayable evidence**: `evaluatePolicy`, `preparePolicySnapshot`, `evaluatePolicyPrepared`, `evictPolicySnapshot`, `verifyReceipt`, `verifyWorkflowEvidence`.
+- **Pure-Rust domain adapters**: `bind`, `analyzeDbt`, `diffDbt`, `impactDbt`, `profileOmop`, `analyzeMappingImpact`, `queryRobotImpact`, `verifyInterop`, `retrieveContext`.
 - **Bounded worker execution**: `runWasmWorker` runs analysis in a terminable `node:worker_threads` worker with `AbortSignal`, timeout, and a 1 MiB payload cap.
 
 ## Install
@@ -16,7 +16,7 @@ Deterministic static SQL analysis with zero runtime dependencies and zero SQL ex
 npm install @szdatatalk/sqlward
 ```
 
-Requires Node.js >= 20.
+Requires Node.js >= 20 (or modern browsers / Web Workers via `@szdatatalk/sqlward/browser`).
 
 ## Quick start
 
@@ -51,6 +51,16 @@ const workerResult = await runWasmWorker(
   { timeoutMs: 5000, signal: controller.signal },
 );
 console.log(workerResult.decision); // "DENY"
+```
+
+## Browser / Vite / Web Worker usage (zero Node built-ins)
+
+```js
+import { instantiateWasm } from "@szdatatalk/sqlward/browser";
+import wasmUrl from "@szdatatalk/sqlward/wasm/sqlward_wasm.wasm?url";
+
+const wasm = await instantiateWasm(wasmUrl);
+console.log(wasm.versionInfo());
 ```
 
 ## License

@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   analyzeDbtBatched,
   compareEdges,
@@ -13,6 +16,11 @@ import {
   MAX_WASM_INPUT_BYTES,
   MAX_WASM_DBT_INPUT_BYTES,
 } from "../index.js";
+import { sha256Hex } from "../core.js";
+import {
+  instantiateWasm as instantiateBrowserWasm,
+  analyzeDbtBatched as analyzeBrowserDbtBatched,
+} from "../browser.js";
 
 test("v0.3.2 pure-Rust WASM contract is promoted and bounds are declared", () => {
   assert.equal(PROMOTED, true);
@@ -655,4 +663,70 @@ test("Stage 7 prepared catalog cache parity, tenant isolation, staleness, and ev
       }),
     /POLICY_SESSION_NOT_FOUND/,
   );
+});
+
+test("browser entry has zero node:* built-in imports and pure-JS sha256 matches node:crypto", async (t) => {
+  const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  for (const rel of ["core.js", "browser.js"]) {
+    const src = fs.readFileSync(path.join(pkgDir, rel), "utf8");
+    assert.ok(!/from\s+["']node:/.test(src), `${rel} must not import node:* modules`);
+    assert.ok(!/\bBuffer\./.test(src), `${rel} must not reference Node Buffer`);
+  }
+
+  for (const sample of ["", "abc", "SELECT 1", "苏州数说信息 SqlWard v0.3.2", "x".repeat(5000)]) {
+    const expected = createHash("sha256").update(sample, "utf8").digest("hex");
+    assert.equal(sha256Hex(sample), expected);
+  }
+
+  const wasmPath = defaultWasmPath();
+  if (!fs.existsSync(wasmPath)) {
+    t.skip(`WASM binary not staged at ${wasmPath}`);
+    return;
+  }
+  const wasmBytes = new Uint8Array(fs.readFileSync(wasmPath));
+  const bw = await instantiateBrowserWasm(wasmBytes);
+  assert.equal(bw.versionInfo().version, "0.3.2");
+
+  const manifest = {
+    metadata: {
+      dbt_schema_version: "https://schemas.getdbt.com/dbt/manifest/v12.json",
+      dbt_version: "1.8.0",
+      adapter_type: "postgres",
+      project_id: "proj-browser",
+      invocation_id: "inv-browser-1",
+    },
+    nodes: {
+      "model.p.m1": {
+        unique_id: "model.p.m1",
+        resource_type: "model",
+        name: "m1",
+        database: "dw",
+        schema: "stg",
+        config: { materialized: "table" },
+        depends_on: { nodes: [] },
+        compiled_code: "SELECT 1 AS id",
+      },
+      "model.p.m2": {
+        unique_id: "model.p.m2",
+        resource_type: "model",
+        name: "m2",
+        database: "dw",
+        schema: "dws",
+        config: { materialized: "table" },
+        depends_on: { nodes: ["model.p.m1"] },
+        compiled_code: "SELECT id FROM stg.m1",
+      },
+    },
+  };
+  const nodeRes = await analyzeDbtBatched(
+    { manifest, analyzeSql: true },
+    { wasmPath, batchSize: 1, useWorker: false },
+  );
+  const browserRes = await analyzeBrowserDbtBatched(
+    { manifest, analyzeSql: true },
+    { wasmSource: wasmBytes, batchSize: 1 },
+  );
+  assert.equal(browserRes.snapshot_id, nodeRes.snapshot_id);
+  assert.equal(browserRes.evidence_id, nodeRes.evidence_id);
+  assert.deepEqual(browserRes.edges, nodeRes.edges);
 });

@@ -33,5 +33,11 @@
   "license": "Apache-2.0",
   "dependencies": {
     "ajv": "8.20.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shygoly/sqlward.git",
+    "directory": "packages/glue"
+  },
+  "homepage": "https://github.com/shygoly/sqlward"
 }

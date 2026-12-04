@@ -1,8 +1,8 @@
 # `sqlward`
 
-Offline, zero-Python WebAssembly runtime for **SqlWard** (`v0.3.0`).
+Offline, zero-Python WebAssembly runtime for **SqlWard** (`v0.3.2`).
 
-This package is the unscoped convenience entry point that re-exports [`@szdatatalk/sqlward`](https://www.npmjs.com/package/@szdatatalk/sqlward).
+This package is the unscoped convenience entry point that re-exports [`@szdatatalk/sqlward`](https://www.npmjs.com/package/@szdatatalk/sqlward) (including `sqlward/browser` for zero-Node browser, Vite, and Web Worker bundles).
 
 ## Install
 
@@ -10,7 +10,7 @@ This package is the unscoped convenience entry point that re-exports [`@szdatata
 npm install sqlward
 ```
 
-Requires Node.js >= 20.
+Requires Node.js >= 20 (or modern WebAssembly-capable browsers via `sqlward/browser`).
 
 ## Quick start
 

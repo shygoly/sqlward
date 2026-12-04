@@ -16,8 +16,8 @@ into this repository.
 | cargo | `thiserror` | 2.0.x | MIT OR Apache-2.0 | Typed error surfaces |
 | cargo | `libc` | 0.2.x | MIT OR Apache-2.0 | Unix `RLIMIT` resource bounds (native only) |
 | cargo | `stacker` | 0.1.x | MIT OR Apache-2.0 | Deep AST stack growth (native only, excluded on `wasm32`) |
-| npm | `ajv` | 8.20.0 | MIT | JSON Schema validation in `@sqlward/glue` |
-| npm | `typescript` | 5.7.3 | Apache-2.0 | Dev-only build tool for `@sqlward/sdk` |
+| npm | `ajv` | 8.20.0 | MIT | JSON Schema validation in `@szdatatalk/sqlward-glue` |
+| npm | `typescript` | 5.7.3 | Apache-2.0 | Dev-only build tool for `@szdatatalk/sqlward-sdk` |
 
 A complete, machine-readable CycloneDX 1.5 SBOM of every transitive crate in
 `native/Cargo.lock` is generated on every release via:
