@@ -105,11 +105,13 @@ jobs:
           PY_COUNT="$(find . -not -path './.git/*' -name '*.py' | wc -l | tr -d ' ')"
           echo "Python file count: $PY_COUNT"
           test "$PY_COUNT" -eq 0
+      - name: Install SHA-256 pinned gitleaks & trufflehog binaries
+        shell: bash
+        run: |
+          chmod +x scripts/install-scanners.sh
+          scripts/install-scanners.sh "$RUNNER_TEMP/scanners"
+          echo "$RUNNER_TEMP/scanners" >> "$GITHUB_PATH"
       - name: Gitleaks scan
-        uses: gitleaks/gitleaks-action@cb7149b3d5983599a495c2d9c20e4d6c47341684 # v2.3.9
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gitleaks detect --source . --no-banner --redact
       - name: TruffleHog scan
-        uses: trufflesecurity/trufflehog@87c0c10c66c8e0f105371e096a9551e4376922d5 # v3.88.29
-        with:
-          extra_args: --only-verified --fail
+        run: trufflehog git file://. --only-verified --fail
