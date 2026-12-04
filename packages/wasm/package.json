@@ -1,0 +1,17 @@
+{
+  "name": "@sqlward/wasm",
+  "version": "0.3.0",
+  "license": "Apache-2.0",
+  "description": "Zero-Python WASM runtime for SqlWard: 8-dialect SQL lineage, M6 security policy, receipts, and dbt/OMOP/Robot/M5 adapters",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "scripts": {
+    "test": "node --test test/contract.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

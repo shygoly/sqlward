@@ -1,100 +1,162 @@
-name: Release SqlWard packages (PyPI & npm)
+name: Release (Pure Rust + WASM)
 
 on:
-  workflow_dispatch:
-    inputs:
-      publish_pypi:
-        description: "Publish Python wheel & sdist to PyPI via Trusted Publishing (OIDC)"
-        type: boolean
-        default: false
-      publish_npm:
-        description: "Publish @sqlward/sdk to npm (requires NPM_TOKEN secret in release environment)"
-        type: boolean
-        default: false
   push:
     tags:
-      - 'v*'
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach artifacts to (e.g. v0.3.0)"
+        required: true
+        type: string
 
 permissions:
-  contents: read
-
-concurrency:
-  group: sqlward-release-${{ github.ref }}
-  cancel-in-progress: false
+  contents: write
 
 jobs:
-  build-and-check:
-    name: Build & verify Python wheel/sdist and @sqlward/sdk tarball
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+  build-native:
+    name: Build sqlward CLI (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            experimental: false
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+            experimental: false
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            experimental: false
+          - os: macos-13
+            target: x86_64-apple-darwin
+            archive: tar.gz
+            experimental: true
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12.8'
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '24.18.0'
-      - name: Install uv
-        run: python -m pip install --no-cache-dir --index-url https://pypi.org/simple uv==0.10.2
-      - name: Build and verify release artifacts
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release sqlward CLI
+        working-directory: native
+        run: cargo build --locked --release -p sqlward-cli
+      - name: Package archive (Unix)
+        if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
-          set -Eeuo pipefail
-          chmod +x scripts/release/check-release-artifacts.sh
-          scripts/release/check-release-artifacts.sh "$RUNNER_TEMP/release-dist"
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then TAG="${{ inputs.tag }}"; fi
+          NAME="sqlward-${TAG}-${{ matrix.target }}"
+          mkdir -p "dist/${NAME}"
+          cp native/target/release/sqlward "dist/${NAME}/sqlward"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "dist/${NAME}/"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+          rm -rf "dist/${NAME}"
+      - name: Package archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then TAG="${{ inputs.tag }}"; fi
+          NAME="sqlward-${TAG}-${{ matrix.target }}"
+          mkdir -p "dist/${NAME}"
+          cp native/target/release/sqlward.exe "dist/${NAME}/sqlward.exe"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "dist/${NAME}/"
+          powershell.exe -NoProfile -Command "Compress-Archive -Path 'dist/${NAME}' -DestinationPath 'dist/${NAME}.zip' -Force"
+          rm -rf "dist/${NAME}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sqlward-release-artifacts
-          path: ${{ runner.temp }}/release-dist/
-          retention-days: 30
+          name: release-native-${{ matrix.target }}
+          path: dist/sqlward-*
 
-  publish-pypi:
-    name: Publish sqlward to PyPI (OIDC Trusted Publishing)
-    needs: build-and-check
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi == true
+  build-wasm-and-packages:
+    name: Build WASM, npm tarballs & CycloneDX SBOM
     runs-on: ubuntu-24.04
-    environment:
-      name: pypi
-      url: https://pypi.org/p/sqlward
-    permissions:
-      id-token: write
-      contents: read
+    timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          name: sqlward-release-artifacts
-          path: dist-all
-      - name: Publish to PyPI via Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@76f52bc884231f62b9a034ebfe128415bbaabdfc # v1.12.4
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          packages-dir: dist-all/python/
-
-  publish-npm:
-    name: Publish @sqlward/sdk to npm
-    needs: build-and-check
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_npm == true
-    runs-on: ubuntu-24.04
-    environment:
-      name: npm
-      url: https://www.npmjs.com/package/@sqlward/sdk
-    permissions:
-      id-token: write
-      contents: read
-    steps:
+          targets: wasm32-unknown-unknown
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24.18.0'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: "22"
+      - name: Build sqlward_wasm.wasm (release)
+        working-directory: native
+        run: cargo build --locked -p sqlward-wasm --target wasm32-unknown-unknown --release
+      - name: Test and pack @sqlward/wasm & @sqlward/sdk
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm dist/sqlward_wasm.wasm
+          gzip -9 -k dist/sqlward_wasm.wasm
+          (cd packages/wasm && SQLWARD_WASM_PATH="$PWD/../../dist/sqlward_wasm.wasm" npm test && npm pack --pack-destination "$PWD/../../dist")
+          (cd packages/sdk && npm ci && npm run build && npm test && npm pack --pack-destination "$PWD/../../dist")
+          node scripts/generate-sbom.mjs dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-wasm-packages
+          path: dist/*
+
+  publish-release:
+    name: Publish GitHub Release assets & checksums
+    needs: [build-native, build-wasm-and-packages]
+    runs-on: ubuntu-24.04
+    steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: sqlward-release-artifacts
-          path: dist-all
-      - name: Publish @sqlward/sdk tarball
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then TAG="${{ inputs.tag }}"; fi
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" release-assets/* --repo "${{ github.repository }}" --title "SqlWard $TAG (Pure Rust + WASM)" --generate-notes
+          fi
+
+  publish-npm:
+    name: Publish @sqlward/wasm & @sqlward/sdk to npm (when NPM_TOKEN set)
+    needs: [build-wasm-and-packages]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    environment: npm
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-wasm-packages
+          path: dist
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Publish npm packages if NPM_TOKEN is configured
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          set -Eeuo pipefail
-          npm publish --provenance --access public dist-all/npm/sqlward-sdk-*.tgz
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NPM_TOKEN not configured in npm environment; skipping npm publish."
+            exit 0
+          fi
+          npm publish dist/sqlward-wasm-*.tgz --access public
+          npm publish dist/sqlward-sdk-*.tgz --access public

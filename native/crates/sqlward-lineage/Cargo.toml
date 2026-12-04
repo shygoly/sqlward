@@ -1,0 +1,18 @@
+[package]
+name = "sqlward-lineage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Lineage graph primitives and canonical comparison vs phase-1 fixtures"
+
+[dependencies]
+sqlward-ir = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10.9"
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

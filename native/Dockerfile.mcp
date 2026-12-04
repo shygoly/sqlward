@@ -1,0 +1,31 @@
+# Multiarch-capable MCP stdio image (private / NOT_PROMOTED).
+# Build (host evidence): docker build -f native/Dockerfile.mcp -t sqlward-mcp:not-promoted native/
+# Multiarch: docker buildx build --platform linux/amd64,linux/arm64 -f native/Dockerfile.mcp -t sqlward-mcp:not-promoted native/
+# Does not publish. Does not execute SQL. Auth boundary: none (local stdio).
+# Debug profile on purpose for phase-2 evidence (release polyglot link can be very slow).
+# Prefer a locally cached Rust image to avoid registry pull stalls in evidence runs.
+FROM rust:1.95.0-slim-bookworm AS build
+WORKDIR /src
+# Retry apt — transient 502s from deb.debian.org are common in evidence runs.
+RUN set -eux; \
+    for i in 1 2 3 4 5; do \
+      apt-get update && apt-get install -y --no-install-recommends build-essential pkg-config && break; \
+      echo "apt retry $i"; sleep 5; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
+COPY . /src/
+ENV CARGO_BUILD_JOBS=1
+ENV CARGO_INCREMENTAL=0
+# Profiles belong in Cargo.toml (not .cargo/config.toml).
+RUN printf '\n[profile.dev]\ndebug = 0\nincremental = false\ncodegen-units = 1\n' >> Cargo.toml \
+ && cargo build -p sqlward-cli --locked
+
+FROM debian:bookworm-slim
+RUN useradd -r -u 10001 sqlward
+COPY --from=build /src/target/debug/sqlward /usr/local/bin/sqlward
+USER sqlward
+ENTRYPOINT ["sqlward", "mcp-stdio"]
+LABEL org.opencontainers.image.title="sqlward-mcp" \
+      org.opencontainers.image.description="NOT_PROMOTED native MCP stdio adapter" \
+      sqlward.promoted="false" \
+      sqlward.buildProfile="debug"

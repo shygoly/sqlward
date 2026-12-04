@@ -1,0 +1,83 @@
+{
+  "declared": [
+    {
+      "from_node": "model.golden_analytics.fct_orders",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "model.golden_analytics.mart_revenue.v1"
+    },
+    {
+      "from_node": "model.golden_analytics.fct_orders",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "model.golden_analytics.mart_revenue.v2"
+    },
+    {
+      "from_node": "model.golden_analytics.fct_orders",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "test.golden_analytics.not_null_fct_orders_order_id"
+    },
+    {
+      "from_node": "model.golden_analytics.mart_revenue.v2",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "exposure.golden_analytics.exec_revenue_dashboard"
+    },
+    {
+      "from_node": "model.golden_analytics.stg_orders",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "model.golden_analytics.fct_orders"
+    },
+    {
+      "from_node": "seed.golden_analytics.seed_currency",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "model.golden_analytics.fct_orders"
+    },
+    {
+      "from_node": "source.golden_analytics.raw.customers",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "model.golden_analytics.fct_orders"
+    },
+    {
+      "from_node": "source.golden_analytics.raw.customers",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "snapshot.golden_analytics.snap_customer_tier"
+    },
+    {
+      "from_node": "source.golden_analytics.raw.orders",
+      "namespace": "declared",
+      "reason": "MANIFEST_DEPENDS_ON",
+      "relation": "DIRECT",
+      "to_node": "model.golden_analytics.stg_orders"
+    }
+  ],
+  "excludedPythonOnlyNodeIds": [
+    "semantic_model.golden_analytics.sm_orders"
+  ],
+  "nodeIds": [
+    "exposure.golden_analytics.exec_revenue_dashboard",
+    "model.golden_analytics.fct_orders",
+    "model.golden_analytics.mart_revenue.v1",
+    "model.golden_analytics.mart_revenue.v2",
+    "model.golden_analytics.stg_orders",
+    "seed.golden_analytics.seed_currency",
+    "snapshot.golden_analytics.snap_customer_tier",
+    "source.golden_analytics.raw.customers",
+    "source.golden_analytics.raw.orders",
+    "test.golden_analytics.not_null_fct_orders_order_id"
+  ],
+  "source": "engine/tests/golden/dbt_golden_bundle via Python dbt analyze (offline, private profile); restricted to nodes defined in manifest nodes/sources/exposures"
+}

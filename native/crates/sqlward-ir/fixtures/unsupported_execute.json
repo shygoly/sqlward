@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "0.1.0",
+  "dialect": "oracle",
+  "statements": [
+    {
+      "kind": "UNSUPPORTED",
+      "reasonCode": "UNSUPPORTED_AST",
+      "message": "dynamic SQL EXECUTE IMMEDIATE not statically resolved",
+      "sourceSpan": {
+        "startByte": 10,
+        "endByte": 40
+      },
+      "upstreamNodeKind": "Execute"
+    }
+  ]
+}

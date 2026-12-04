@@ -1,0 +1,76 @@
+{
+  "profile": "lineagekit-canonical-json/v1",
+  "cases": [
+    {
+      "name": "empty-object",
+      "value": {},
+      "canonical": "{}",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "name": "empty-array",
+      "value": [],
+      "canonical": "[]",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "name": "key-order-and-nesting",
+      "value": {
+        "z": [
+          3,
+          {
+            "y": true,
+            "x": null
+          }
+        ],
+        "a": "x",
+        "m": {
+          "b": 2,
+          "a": 1
+        }
+      },
+      "canonical": "{\"a\":\"x\",\"m\":{\"a\":1,\"b\":2},\"z\":[3,{\"x\":null,\"y\":true}]}",
+      "sha256": "c3b9c2c115d0013202d54ac14897f5c0c85f5f0fcfff013aeaf498a946ce71d1"
+    },
+    {
+      "name": "integers-and-negative-zero",
+      "value": {
+        "n": 0,
+        "neg": 0,
+        "big": 9007199254740991,
+        "min": -42
+      },
+      "canonical": "{\"big\":9007199254740991,\"min\":-42,\"n\":0,\"neg\":0}",
+      "sha256": "f6e9af5eec52bb69382134e1f156af8d75a822a0d41c6e677ec55e98c1a4b312"
+    },
+    {
+      "name": "fractions",
+      "value": {
+        "half": 0.5,
+        "e": 1.5e-7
+      },
+      "canonical": "{\"e\":1.5e-7,\"half\":0.5}",
+      "sha256": "5bdb8e61089092e7692345b3446f26aa650c3f48743f290dba89330e7cb5a770"
+    },
+    {
+      "name": "escapes-and-unicode",
+      "value": {
+        "s": "quote\" back\\ tab\t nl\n ctrl\u0001 é 中",
+        "emoji": "😀"
+      },
+      "canonical": "{\"emoji\":\"😀\",\"s\":\"quote\\\" back\\\\ tab\\t nl\\n ctrl\\u0001 é 中\"}",
+      "sha256": "c84bcc3a6baec79afdb4a28fe90478bbe8f14695425e4e3ceaf31e548f5c1e8b"
+    },
+    {
+      "name": "utf16-key-order",
+      "value": {
+        "b": 1,
+        "a": 2,
+        "～": 4,
+        "😀": 3
+      },
+      "canonical": "{\"a\":2,\"b\":1,\"😀\":3,\"～\":4}",
+      "sha256": "fd2ecff604a080d2115f754daa2de633da82e8a2bc1de0383ce9e37ad4397ad7"
+    }
+  ]
+}

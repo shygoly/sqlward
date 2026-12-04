@@ -1,26 +1,14 @@
-.cursor/
-.serena/
-.DS_Store
-*.pyc
-__pycache__/
-.pytest_cache/
+# Rust
+target/
+**/*.rs.bk
+
+# Node / TypeScript
 node_modules/
-.venv/
-*.egg-info/
-native/target/
-evidence/phase2/artifacts/**/*.tar.gz
-evidence/phase2/artifacts/**/*.whl
-evidence/phase2/artifacts/**/lineagekit-*/
+dist/
+*.tgz
 
-evidence/phase2/artifacts/**/*.wasm
-evidence/phase2/artifacts/**/*.wasm.gz
-# Captured virtualenvs and native binaries belong to CI artifacts, not git.
-evidence/phase2/artifacts/**/venv-smoke/
-evidence/phase2/artifacts/**/*.so
-evidence/phase2/artifacts/cross-linux/lineagekit-linux-*
-evidence/phase2/artifacts/sbom/local-sign/*.key
-evidence/phase2/artifacts/sbom/local-sign/*.pub
-evidence/phase2/artifacts/sbom/local-sign/*.sig
-
-# Nested worktrees live inside the repo, never in the parent directory.
-.worktree/
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

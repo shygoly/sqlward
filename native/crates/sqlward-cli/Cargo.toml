@@ -1,0 +1,23 @@
+[package]
+name = "sqlward-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "SqlWard pure-Rust CLI, HTTP server, and MCP stdio runtime (Apache-2.0, zero Python)"
+
+[[bin]]
+name = "sqlward"
+path = "src/main.rs"
+
+[dependencies]
+sqlward-adapter-polyglot = { path = "../sqlward-adapter-polyglot" }
+sqlward-adapters = { workspace = true }
+sqlward-binding = { workspace = true }
+sqlward-ir = { workspace = true }
+sqlward-lineage = { workspace = true }
+sqlward-policy = { workspace = true }
+sqlward-worker = { path = "../sqlward-worker" }
+serde = { workspace = true }
+serde_json = { workspace = true }

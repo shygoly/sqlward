@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sqlward-ir",
+    "crates/sqlward-binding",
+    "crates/sqlward-lineage",
+    "crates/sqlward-adapter-polyglot",
+    "crates/sqlward-policy",
+    "crates/sqlward-adapters",
+    "crates/sqlward-worker",
+    "crates/sqlward-cli",
+    "crates/sqlward-wasm",
+]
+# WASM cdylib is tested natively via rlib and built for wasm32-unknown-unknown.
+default-members = [
+    "crates/sqlward-ir",
+    "crates/sqlward-binding",
+    "crates/sqlward-lineage",
+    "crates/sqlward-adapter-polyglot",
+    "crates/sqlward-policy",
+    "crates/sqlward-adapters",
+    "crates/sqlward-worker",
+    "crates/sqlward-cli",
+    "crates/sqlward-wasm",
+]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.75"
+
+[workspace.dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+thiserror = "2.0.17"
+sqlward-ir = { path = "crates/sqlward-ir" }
+sqlward-binding = { path = "crates/sqlward-binding" }
+sqlward-lineage = { path = "crates/sqlward-lineage" }
+sqlward-adapter-polyglot = { path = "crates/sqlward-adapter-polyglot" }
+sqlward-policy = { path = "crates/sqlward-policy" }
+sqlward-adapters = { path = "crates/sqlward-adapters" }
+sqlward-worker = { path = "crates/sqlward-worker" }
+
+# Keep workspace release fast and compact for both native CLI and wasm32 (avoids LLVM opt-level=3 stalls on large AST matches).
+[profile.release]
+opt-level = "s"
+lto = false
+codegen-units = 16
+debug = false
+
+[profile.release.package.polyglot-sql]
+opt-level = 0
+
+[profile.release.package.polyglot-sql-ast-derive]
+opt-level = 0

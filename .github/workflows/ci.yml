@@ -1,0 +1,115 @@
+name: CI (Pure Rust + WASM)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-and-glue:
+    name: Rust workspace & @sqlward/glue (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Check formatting
+        working-directory: native
+        run: cargo fmt --all -- --check
+      - name: Run Clippy (-D warnings)
+        working-directory: native
+        run: cargo clippy --locked --no-deps --workspace -- -D warnings
+      - name: Run Rust workspace tests
+        working-directory: native
+        run: cargo test --locked --workspace
+      - name: Build sqlward CLI and verify version
+        working-directory: native
+        shell: bash
+        run: |
+          cargo build --locked -p sqlward-cli
+          BIN="$PWD/target/debug/sqlward"
+          if [ -f "${BIN}.exe" ]; then BIN="${BIN}.exe"; fi
+          "$BIN" version | grep -q "pythonRequired=false"
+          "$BIN" version | grep -q "status=PROMOTED"
+      - name: Test @sqlward/glue against real Rust binary (Unix)
+        if: runner.os != 'Windows'
+        working-directory: packages/glue
+        run: |
+          npm ci
+          LINEAGEKIT_NATIVE_BIN="$PWD/../../native/target/debug/sqlward" npm test
+      - name: Build & test @sqlward/sdk
+        working-directory: packages/sdk
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Generate CycloneDX 1.5 SBOM (zero-Python)
+        run: node scripts/generate-sbom.mjs ./dist/sbom
+
+  wasm:
+    name: Full-SQL WASM (wasm32-unknown-unknown) & @sqlward/wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Build sqlward_wasm.wasm (release)
+        working-directory: native
+        run: |
+          cargo build --locked -p sqlward-wasm --target wasm32-unknown-unknown --release
+          ls -lh target/wasm32-unknown-unknown/release/sqlward_wasm.wasm
+          gzip -9 -c target/wasm32-unknown-unknown/release/sqlward_wasm.wasm | wc -c
+      - name: Run @sqlward/wasm full-SQL + policy + adapter tests
+        working-directory: packages/wasm
+        run: |
+          SQLWARD_WASM_PATH="$PWD/../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" npm test
+
+  security-scan:
+    name: Secret scan & zero-Python policy check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify zero Python runtime files in repository
+        run: |
+          PY_COUNT="$(find . -not -path './.git/*' -name '*.py' | wc -l | tr -d ' ')"
+          echo "Python file count: $PY_COUNT"
+          test "$PY_COUNT" -eq 0
+      - name: Gitleaks scan
+        uses: gitleaks/gitleaks-action@cb7149b3d5983599a495c2d9c20e4d6c47341684 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: TruffleHog scan
+        uses: trufflesecurity/trufflehog@87c0c10c66c8e0f105371e096a9551e4376922d5 # v3.88.29
+        with:
+          extra_args: --only-verified --fail

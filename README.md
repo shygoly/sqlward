@@ -1,79 +1,123 @@
 # SqlWard
 
-Offline, evidence-aware column-level SQL lineage and security engine for data
-governance and impact analysis (retiring the provisional `LineageKit` working
-name per [ADR-002](docs/architecture/adr-002-public-package-naming.md)).
-Deterministic static analysis, explicit `INCONCLUSIVE` results instead of
-invented edges, bounded execution, and versioned Python, CLI, HTTP, OpenAPI
-and TypeScript SDK contracts.
+Offline, deterministic, evidence-aware column-level SQL lineage and security
+guardrail engine — **100% Pure Rust + WebAssembly (`v0.3.0`, zero Python
+runtime)**.
 
-> **SqlWard v0.2.0 — Apache-2.0 Open Source.**
-> Deterministic offline column-level SQL lineage, schema grounding, policy
-> guardrails, replayable evidence, and read-only MCP tooling. No SQL is ever
-> executed.
+> **Apache-2.0 Open Source · Zero SQL Execution · Zero Python Dependency**
+> Single static native CLI/HTTP/MCP binary (`sqlward`) and a 2.6 MiB gzipped
+> WebAssembly module (`@sqlward/wasm`) powered by `polyglot-sql` (`0.14.4`).
 
-## What it does
+## Why SqlWard
 
-- Parses SQL for eight dialects (Postgres, MySQL, T-SQL, Oracle, Hive, Spark,
-  Doris, StarRocks) without executing it.
-- Produces column-level `DIRECT` / `INDIRECT` lineage edges with evidence
-  envelopes, hashes and explicit diagnostics.
-- Fails closed on ambiguous or missing catalog information (`INCONCLUSIVE`),
-  resource ceilings, oversized input, IPC faults and concurrency saturation.
-- Ships a Python library, CLI, FastAPI sidecar and dependency-free TypeScript
-  SDK that agree on the same normalized graph and contract version.
+- **8 SQL dialects, parsed offline in Rust & WASM**: PostgreSQL, MySQL, Oracle,
+  T-SQL, Hive, Spark, Doris, StarRocks. No database connection, no SQL
+  execution.
+- **Deterministic column-level lineage**: emits `Direct` / `Indirect` edges
+  with canonical SHA-256 graph digests, replayable evidence envelopes, and
+  explicit `INCONCLUSIVE` diagnostics rather than invented edges.
+- **Fail-closed SQL security guardrails (`M6`)**: static AST policy evaluation
+  (`read-only` / `analysis` / `custom` profiles), locking/side-effect/dynamic
+  SQL rejection, and constant-time HMAC-SHA256 decision receipts.
+- **Built-in domain adapters (native CLI & WASM)**:
+  - `binding-report/v1` — schema-grounded column binding against a catalog snapshot
+  - `dbt-project-analysis/v1` — strictly separated declared DAG, SQL-inferred column lineage, and observed execution status
+  - `omop-lineage-profile/v1` & `mapping-impact-analysis/v1` — OMOP CDM 5.4 semantic lineage and protected clinical column change gating
+  - `robot-artifact-lineage/v1` — SHA-256 sealed artifact lineage snapshots with tamper/staleness rejection and bounded impact queries
+  - `control-plane-interop/v1` — allowlist-sanitized telemetry and offline HMAC-SHA256 entitlement verification
+- **Read-only MCP server (`sqlward mcp-stdio`)** and **HTTP API (`sqlward serve`)**
+  with bounded worker isolation.
 
 ## Quick start
 
-```bash
-cd engine
-python -m venv .venv && . .venv/bin/activate
-python -m pip install -e '.[dev]'
+### 1. Native CLI, HTTP sidecar & MCP server (Rust)
 
-sqlward --help
-sqlward parse --dialect postgres --sql 'SELECT id FROM users'
-uvicorn sqlward.http_app:app --host 127.0.0.1 --port 8000
+```bash
+cd native
+cargo build --release -p sqlward-cli --locked
+
+# Inspect version & runtime flags (pythonRequired=false)
+./target/release/sqlward version
+
+# Analyze column-level lineage
+./target/release/sqlward analyze --dialect postgres --sql-file query.sql
+
+# Schema binding, dbt project analysis, OMOP mapping impact, robot artifact impact
+./target/release/sqlward bind --request-file request.json
+./target/release/sqlward dbt --request-file dbt-request.json
+./target/release/sqlward mapping-impact --request-file omop-impact.json
+./target/release/sqlward robot-impact --request-file robot-impact.json
+
+# Start local HTTP server (binds 127.0.0.1 by default)
+./target/release/sqlward serve --bind 127.0.0.1:8787
+
+# Start read-only JSON-RPC MCP stdio server (never executes SQL)
+./target/release/sqlward mcp-stdio
 ```
 
-During `0.x` staging, `lineage-agent`, `lineagekit`, and `app.main:app` remain
-available as compatibility aliases alongside `sqlward` (see
-[ADR-001](docs/architecture/adr-001-package-naming-and-versioning.md) and
-[ADR-002](docs/architecture/adr-002-public-package-naming.md)).
-
-The HTTP contract is additive within `1.x`; `GET /v1/contract` reports the
-contract and evidence versions, and `POST /v1/parse/column` is the stable parse
-endpoint.
-
-## Verify
-
-The release-preparation tooling is intentionally dependency-free where possible:
+### 2. Full-SQL WebAssembly runtime (`@sqlward/wasm`, Node.js / Browser / Workers)
 
 ```bash
-# Build the wheel, run the Python suites and golden graphs, build/test the SDK,
-# run the synthetic benchmark when present, then audit the public release surface.
-scripts/release/verify-candidate.sh ./release-evidence
+# Build the wasm32 module (~2.6 MiB gzipped, zero JS glue generators)
+cd native
+rustup target add wasm32-unknown-unknown
+cargo build -p sqlward-wasm --target wasm32-unknown-unknown --release --locked
 
-# Audit only (repository mode; BLOCKED is expected until owner decisions close)
-node scripts/release/audit-public-release.mjs --root . --out ./release-out/audit.json
+# Run full-SQL + policy + adapters contract tests
+cd ../packages/wasm
+SQLWARD_WASM_PATH=../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm npm test
+```
+
+```js
+import { loadSqlwardWasm } from "@sqlward/wasm";
+
+const sw = await loadSqlwardWasm("./sqlward_wasm.wasm");
+
+const lineage = sw.parseColumn({
+  dialect: "postgres",
+  sql: "INSERT INTO dws.orders (id, net) SELECT id, amount - discount FROM ods.orders",
+});
+
+const decision = sw.evaluatePolicy({
+  dialect: "postgres",
+  sql: "DELETE FROM ods.orders",
+  snapshot: {
+    policyId: "pol-1",
+    policyVersion: "1.0.0",
+    profile: "read-only",
+    relations: { "ods.orders": { kind: "table", sensitivityLabels: [] } },
+  },
+  principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
+});
+// decision.decision === "DENY"
+```
+
+### 3. TypeScript HTTP SDK (`@sqlward/sdk`) & Glue (`@sqlward/glue`)
+
+```bash
+cd packages/sdk && npm ci && npm run build && npm test
+cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward npm test
 ```
 
 ## Repository layout
 
-- `engine/` — standalone Python engine, CLI, HTTP sidecar, OpenAPI contract and
-  TypeScript SDK.
-- `docs/architecture/` — public architecture baseline and naming ADRs.
-- `scripts/release/` — deterministic public-candidate export, release audit and
-  third-party license inventory.
-
-M4 publishes the engine and release tooling first. The synthetic benchmark,
-internal governance primitives, stage evidence and change-management records stay
-in the private repository until their independent reviews and owner decisions
-are recorded.
+- `native/` — 9-crate pure-Rust workspace (`sqlward-ir`, `sqlward-binding`,
+  `sqlward-lineage`, `sqlward-adapter-polyglot`, `sqlward-policy`,
+  `sqlward-adapters`, `sqlward-worker`, `sqlward-cli`, `sqlward-wasm`).
+- `packages/wasm/` — `@sqlward/wasm` zero-dependency Node/Worker wrapper over
+  `sqlward_wasm.wasm` C-ABI exports.
+- `packages/sdk/` — `@sqlward/sdk` zero-runtime-dependency TypeScript HTTP client.
+- `packages/glue/` — `@sqlward/glue` canonical JSON, strict schema validation,
+  and bounded child-process adapter.
+- `contracts/` — versioned JSON Schemas and OpenAPI specification.
+- `docs/architecture/` — architecture baseline and naming ADRs.
+- `scripts/generate-sbom.mjs` — zero-dependency CycloneDX 1.5 SBOM generator.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). Do not include SQL, credentials, customer data or
-host paths in diagnostics, fixtures or issue reports.
+See [SECURITY.md](SECURITY.md). SqlWard never executes user SQL. Do not include
+raw customer SQL, credentials, or host paths in diagnostics, fixtures, or issue
+reports.
 
 ## License
 

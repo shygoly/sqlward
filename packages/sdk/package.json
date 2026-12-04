@@ -1,0 +1,24 @@
+{
+  "name": "@sqlward/sdk",
+  "version": "0.3.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "SqlWard typed TypeScript HTTP client for column-level SQL lineage API.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/sdk.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.7.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
