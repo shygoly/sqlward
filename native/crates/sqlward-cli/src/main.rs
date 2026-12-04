@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use sqlward_adapter_polyglot::{AnalyzeOptions, ADAPTER_VERSION, UPSTREAM_PIN};
 use sqlward_adapters::{
     bind::{build_binding_report, BindingReportRequest},
+    context_retrieval::{retrieve_semantic_context, SemanticContextRequest},
     dbt::{
         analyze_dbt_project, diff_dbt_snapshots, impact_dbt_node, DbtDiffRequest, DbtImpactRequest,
         DbtProjectAnalysisRequest, DBT_CONTRACT_VERSION,
@@ -98,6 +99,10 @@ fn main() -> ExitCode {
         "interop-verify" => {
             args.remove(0);
             cmd_json_adapter::<EntitlementVerifyRequest, _, _>(&args, verify_local_entitlement)
+        }
+        "context-retrieve" => {
+            args.remove(0);
+            cmd_json_adapter::<SemanticContextRequest, _, _>(&args, retrieve_semantic_context)
         }
         "analyze-json" => cmd_analyze_json(),
         "serve" => {

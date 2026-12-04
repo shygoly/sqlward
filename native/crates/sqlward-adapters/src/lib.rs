@@ -8,6 +8,7 @@
 //! - `interop`: `control-plane-interop/v1` opt-in sanitized usage telemetry & offline HMAC entitlement
 
 pub mod bind;
+pub mod context_retrieval;
 pub mod dbt;
 pub mod interop;
 pub mod omop;

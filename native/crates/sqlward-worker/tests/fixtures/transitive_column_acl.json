@@ -1,0 +1,281 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "implement-transitive-column-acl",
+  "baseSnapshot": {
+    "policyId": "pol-v04-col-acl",
+    "policyVersion": "1.0.0",
+    "profile": "read-only",
+    "allowMultipleStatements": false,
+    "allowWriteStatements": false,
+    "allowUnknownFunctions": false,
+    "allowUnknownRelations": false,
+    "deniedLabels": ["PII", "COMPENSATION"],
+    "allowedRoles": ["analyst", "hr-auditor"],
+    "allowedTenants": ["tenant-a"],
+    "catalogVersion": "cat-2026.12.03",
+    "enforceColumnAcl": true,
+    "relations": {
+      "hr.employees": {
+        "kind": "table",
+        "sensitivityLabels": [],
+        "columns": ["id", "dept", "ssn", "salary"],
+        "columnLabels": {
+          "ssn": ["PII"],
+          "salary": ["COMPENSATION"]
+        }
+      },
+      "ods.departments": {
+        "kind": "table",
+        "sensitivityLabels": [],
+        "columns": ["id", "dept_name", "budget_code"],
+        "columnLabels": {}
+      },
+      "ods.no_cols": {
+        "kind": "table",
+        "sensitivityLabels": []
+      },
+      "vw.emp_public": {
+        "kind": "view",
+        "sensitivityLabels": [],
+        "viewSql": "SELECT e.id, e.dept FROM hr.employees e"
+      },
+      "vw.emp_level1_ssn": {
+        "kind": "view",
+        "sensitivityLabels": [],
+        "viewSql": "SELECT e.id, e.ssn AS tax_key FROM hr.employees e"
+      },
+      "vw.emp_level2_ssn": {
+        "kind": "view",
+        "sensitivityLabels": [],
+        "viewSql": "SELECT v.id, v.tax_key AS ref_code FROM vw.emp_level1_ssn v"
+      },
+      "vw.emp_hidden_filter": {
+        "kind": "view",
+        "sensitivityLabels": [],
+        "viewSql": "SELECT e.id, e.dept FROM hr.employees e WHERE e.ssn IS NOT NULL"
+      },
+      "vw.missing_def": {
+        "kind": "view",
+        "sensitivityLabels": []
+      },
+      "vw.cycle_a": {
+        "kind": "view",
+        "sensitivityLabels": [],
+        "viewSql": "SELECT id FROM vw.cycle_b"
+      },
+      "vw.cycle_b": {
+        "kind": "view",
+        "sensitivityLabels": [],
+        "viewSql": "SELECT id FROM vw.cycle_a"
+      }
+    },
+    "columnGrants": [
+      {
+        "principalOrRole": "hr-auditor",
+        "relation": "hr.employees",
+        "column": "salary",
+        "effect": "ALLOW"
+      },
+      {
+        "principalOrRole": "auditor-blocked",
+        "relation": "hr.employees",
+        "column": "salary",
+        "effect": "DENY"
+      }
+    ]
+  },
+  "analystPrincipal": {
+    "principalId": "analyst-1",
+    "tenantId": "tenant-a",
+    "roles": ["analyst"]
+  },
+  "auditorPrincipal": {
+    "principalId": "auditor-1",
+    "tenantId": "tenant-a",
+    "roles": ["hr-auditor"]
+  },
+  "blockedAuditorPrincipal": {
+    "principalId": "auditor-blocked",
+    "tenantId": "tenant-a",
+    "roles": ["hr-auditor"]
+  },
+  "cases": [
+    {
+      "id": "acl01_safe_columns_allowed",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT e.id, e.dept FROM hr.employees e",
+      "expectedDecision": "ALLOW",
+      "expectedReason": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "acl02_direct_sensitive_projection_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT e.ssn FROM hr.employees e",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl03_indirect_where_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT e.id FROM hr.employees e WHERE e.ssn = '000-00-0000'",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl04_indirect_join_on_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT d.dept_name FROM hr.employees e JOIN ods.departments d ON e.ssn = d.budget_code",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl05_indirect_group_by_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT COUNT(e.id) FROM hr.employees e GROUP BY e.salary",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl06_indirect_having_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT e.dept FROM hr.employees e GROUP BY e.dept HAVING MAX(e.salary) > 100000",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl07_indirect_order_by_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT e.id FROM hr.employees e ORDER BY e.salary DESC",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl08_indirect_window_partition_order_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT e.id, ROW_NUMBER() OVER (PARTITION BY e.dept ORDER BY e.salary DESC) AS r FROM hr.employees e",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl09_indirect_case_expression_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT CASE WHEN e.salary > 50000 THEN 1 ELSE 0 END AS high_band FROM hr.employees e",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl10_indirect_correlated_exists_leakage_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT d.dept_name FROM ods.departments d WHERE EXISTS (SELECT 1 FROM hr.employees e WHERE e.dept = d.dept_name AND e.ssn IS NOT NULL)",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl11_wildcard_expands_sensitive_column_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT * FROM hr.employees",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl12_wildcard_missing_catalog_columns_need_context",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT * FROM ods.no_cols",
+      "expectedDecision": "NEED_CONTEXT",
+      "expectedReason": "POLICY_CONTEXT_UNRESOLVED_COLUMN"
+    },
+    {
+      "id": "acl13_nested_cte_alias_masking_sensitive_column_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "WITH c1 AS (SELECT e.ssn AS code FROM hr.employees e), c2 AS (SELECT code AS ref_id FROM c1) SELECT ref_id FROM c2",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl14_safe_view_only_public_cols_allowed",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT v.id, v.dept FROM vw.emp_public v",
+      "expectedDecision": "ALLOW",
+      "expectedReason": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "acl15_two_layer_nested_view_sensitive_col_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT v.ref_code FROM vw.emp_level2_ssn v",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl16_view_internal_where_sensitive_col_denied",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT v.id FROM vw.emp_hidden_filter v",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_SENSITIVITY_LABEL"
+    },
+    {
+      "id": "acl17_missing_view_definition_need_context",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT v.id FROM vw.missing_def v",
+      "expectedDecision": "NEED_CONTEXT",
+      "expectedReason": "POLICY_CONTEXT_UNRESOLVED_VIEW"
+    },
+    {
+      "id": "acl18_cyclic_view_need_context",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT v.id FROM vw.cycle_a v",
+      "expectedDecision": "NEED_CONTEXT",
+      "expectedReason": "POLICY_CONTEXT_UNRESOLVED_VIEW"
+    },
+    {
+      "id": "acl19_stale_catalog_need_context",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "catalogStale": true,
+      "sql": "SELECT e.id FROM hr.employees e",
+      "expectedDecision": "NEED_CONTEXT",
+      "expectedReason": "POLICY_CONTEXT_STALE_CATALOG"
+    },
+    {
+      "id": "acl20_role_allow_grant_permits_salary_for_auditor",
+      "dialect": "postgres",
+      "principal": "auditor",
+      "sql": "SELECT e.id, e.salary FROM hr.employees e",
+      "expectedDecision": "ALLOW",
+      "expectedReason": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "acl21_explicit_deny_overrides_role_allow_grant",
+      "dialect": "postgres",
+      "principal": "blockedAuditor",
+      "sql": "SELECT e.id, e.salary FROM hr.employees e",
+      "expectedDecision": "DENY",
+      "expectedReason": "POLICY_DENIED_COLUMN_ACL"
+    },
+    {
+      "id": "acl22_ambiguous_unqualified_col_need_context",
+      "dialect": "postgres",
+      "principal": "analyst",
+      "sql": "SELECT id FROM hr.employees JOIN ods.departments ON hr.employees.id = ods.departments.id",
+      "expectedDecision": "NEED_CONTEXT",
+      "expectedReason": "POLICY_CONTEXT_UNRESOLVED_COLUMN"
+    }
+  ]
+}

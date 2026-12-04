@@ -6,8 +6,9 @@
 
 use crate::canonical_json_sha256;
 use serde::{Deserialize, Serialize};
-use sqlward_ir::{PolicyStatementFacts, StatementShape};
-use std::collections::{BTreeMap, BTreeSet};
+use sqlward_ir::{FunctionKind, PolicyStatementFacts, StatementShape};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 pub const POLICY_CONTRACT_VERSION: &str = "policy-decision/v1";
 pub const POLICY_REASON_VERSION: &str = "policy-reasons/v1";
@@ -52,7 +53,7 @@ pub struct PolicyDiagnostic {
 }
 
 /// Trusted metadata entry for one relation identity (table or view).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustedRelation {
     #[serde(default = "default_relation_kind")]
@@ -61,6 +62,33 @@ pub struct TrustedRelation {
     /// `deniedLabels`); `Some(vec![])` explicitly asserts zero sensitivity labels.
     #[serde(default)]
     pub sensitivity_labels: Option<Vec<String>>,
+    /// Complete column list for wildcard expansion and unqualified column binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Vec<String>>,
+    /// Per-column sensitivity labels (e.g. `{"ssn": ["PII"], "salary": ["COMPENSATION"]}`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub column_labels: BTreeMap<String, Vec<String>>,
+    /// Trusted SQL definition when `kind == "view"` for transitive view penetration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_sql: Option<String>,
+}
+
+/// Column-level ACL grant effect (`Deny` always overrides `Allow`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum GrantEffect {
+    Allow,
+    Deny,
+}
+
+/// Column-level principal or role grant (no row-level enforcement claim).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnGrant {
+    pub principal_or_role: String,
+    pub relation: String,
+    pub column: String,
+    pub effect: GrantEffect,
 }
 
 fn default_relation_kind() -> String {
@@ -76,6 +104,32 @@ pub struct TrustedPrincipal {
     pub tenant_id: Option<String>,
     #[serde(default)]
     pub roles: Vec<String>,
+}
+
+/// Volatility / side-effect classification for versioned trusted function metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FunctionVolatility {
+    Immutable,
+    Stable,
+    Volatile,
+    SideEffect,
+    #[default]
+    Unknown,
+}
+
+/// Versioned trusted metadata entry for a SQL function or UDF.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedFunctionMetadata {
+    #[serde(default)]
+    pub volatility: FunctionVolatility,
+    #[serde(default)]
+    pub kind: FunctionKind,
+    #[serde(default)]
+    pub allow_in_read_only: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialects: Vec<String>,
 }
 
 /// Versioned trusted policy snapshot. Defaults are fail-closed.
@@ -108,6 +162,22 @@ pub struct PolicySnapshot {
     pub allowed_tenants: Vec<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub trusted_function_metadata: BTreeMap<String, TrustedFunctionMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_metadata_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub column_grants: Vec<ColumnGrant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_version: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub catalog_stale: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enforce_column_acl: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl PolicySnapshot {
@@ -127,7 +197,24 @@ impl PolicySnapshot {
             allowed_roles: Vec::new(),
             allowed_tenants: Vec::new(),
             description: None,
+            trusted_function_metadata: BTreeMap::new(),
+            function_metadata_version: None,
+            column_grants: Vec::new(),
+            catalog_version: None,
+            catalog_stale: false,
+            enforce_column_acl: false,
         }
+    }
+
+    pub fn requires_column_acl(&self) -> bool {
+        self.enforce_column_acl
+            || self.catalog_stale
+            || !self.column_grants.is_empty()
+            || self.relations.values().any(|r| {
+                !r.column_labels.is_empty()
+                    || r.view_sql.is_some()
+                    || r.kind.eq_ignore_ascii_case("view")
+            })
     }
 
     /// Normalize function/term lists and enforce profile consistency invariants.
@@ -425,29 +512,62 @@ pub const BUILTIN_SAFE_FUNCTIONS: &[&str] = &[
     "YEAR",
 ];
 
-/// Side-effecting or unbounded-resource functions always denied regardless of profile.
+/// Side-effecting, external-I/O, dynamic-execution, or unbounded-resource functions
+/// always denied regardless of profile or allowlist.
 pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
+    "BENCHMARK",
+    "COPY_TO",
     "DBLINK",
     "DBLINK_CONNECT",
     "DBLINK_EXEC",
     "DBLINK_SEND_QUERY",
+    "DBMS_LDAP",
+    "DBMS_LOCK",
+    "DBMS_SCHEDULER",
+    "DBMS_SQL",
+    "DBMS_XMLGEN",
     "EVAL",
+    "GET_LOCK",
+    "JAVA_METHOD",
     "LOAD_FILE",
     "LO_EXPORT",
     "LO_IMPORT",
     "LO_UNLINK",
     "NEXTVAL",
+    "OPENDATASOURCE",
     "OPENQUERY",
     "OPENROWSET",
-    "OPENDATASOURCE",
+    "OPENXML",
+    "PG_ADVISORY_LOCK",
+    "PG_ADVISORY_XACT_LOCK",
     "PG_CANCEL_BACKEND",
+    "PG_EXECUTE_SERVER_PROGRAM",
+    "PG_LS_DIR",
+    "PG_READ_BINARY_FILE",
+    "PG_READ_FILE",
     "PG_RELOAD_CONF",
     "PG_ROTATE_LOGFILE",
     "PG_SLEEP",
+    "PG_STAT_FILE",
     "PG_TERMINATE_BACKEND",
+    "QUERY_TO_XML",
+    "REFLECT",
+    "RELEASE_LOCK",
     "SETVAL",
+    "SLEEP",
     "SP_EXECUTESQL",
+    "SP_OACREATE",
+    "SP_OAMETHOD",
+    "SYS_EVAL",
+    "SYS_EXEC",
+    "UTL_FILE",
+    "UTL_HTTP",
+    "UTL_INADDR",
+    "UTL_TCP",
+    "WAITFOR",
     "XP_CMDSHELL",
+    "XPATH",
+    "XPATH_STRING",
 ];
 
 /// Pre-parse dynamic template check (never grants authorization; only rejects dynamic SQL).
@@ -467,7 +587,10 @@ pub fn policy_reason_decision(code: &str) -> PolicyDecision {
         | "POLICY_CONTEXT_MISSING_LABELS"
         | "POLICY_CONTEXT_DIALECT_SETTING"
         | "POLICY_CONTEXT_UNREPRESENTABLE_IDENTITY"
-        | "POLICY_CONTEXT_INVALID_SNAPSHOT" => PolicyDecision::NeedContext,
+        | "POLICY_CONTEXT_INVALID_SNAPSHOT"
+        | "POLICY_CONTEXT_UNRESOLVED_COLUMN"
+        | "POLICY_CONTEXT_UNRESOLVED_VIEW"
+        | "POLICY_CONTEXT_STALE_CATALOG" => PolicyDecision::NeedContext,
         _ => PolicyDecision::Deny,
     }
 }
@@ -494,6 +617,16 @@ pub fn policy_reason_message(code: &str) -> &'static str {
         }
         "POLICY_DENIED_SENSITIVITY_LABEL" => {
             "referenced data carries a sensitivity label denied by the policy"
+        }
+        "POLICY_DENIED_COLUMN_ACL" => "referenced column is denied by column-level access control",
+        "POLICY_CONTEXT_UNRESOLVED_COLUMN" => {
+            "column reference or wildcard cannot be resolved unambiguously against trusted catalog"
+        }
+        "POLICY_CONTEXT_UNRESOLVED_VIEW" => {
+            "referenced view definition is missing, cyclic, or cannot be resolved"
+        }
+        "POLICY_CONTEXT_STALE_CATALOG" => {
+            "trusted catalog metadata is stale and cannot authorize column-level access"
         }
         "POLICY_DENIED_PRINCIPAL" => "trusted principal is not authorized by the policy",
         "POLICY_DENIED_PARSE_ERROR" => "SQL could not be parsed for authorization; failing closed",
@@ -636,17 +769,116 @@ fn terminal_report(
     }
 }
 
+/// Pre-validated, pre-normalized, and pre-digested `PolicySnapshot` for fast O(1) warm evaluation
+/// over large catalogs (100/1000/5000+ tables) without re-cloning or re-hashing every query.
+#[derive(Debug)]
+pub struct PreparedPolicySnapshot {
+    pub normalized: PolicySnapshot,
+    pub identity: PolicySnapshotIdentity,
+    pub valid: bool,
+    pub requires_column_acl: bool,
+    pub trusted_functions: BTreeSet<String>,
+    pub denied_functions: BTreeSet<String>,
+    relations_postgres: OnceLock<Result<HashMap<String, String>, ()>>,
+    relations_oracle: OnceLock<Result<HashMap<String, String>, ()>>,
+    relations_other: OnceLock<Result<HashMap<String, String>, ()>>,
+}
+
+impl Clone for PreparedPolicySnapshot {
+    fn clone(&self) -> Self {
+        Self {
+            normalized: self.normalized.clone(),
+            identity: self.identity.clone(),
+            valid: self.valid,
+            requires_column_acl: self.requires_column_acl,
+            trusted_functions: self.trusted_functions.clone(),
+            denied_functions: self.denied_functions.clone(),
+            relations_postgres: OnceLock::new(),
+            relations_oracle: OnceLock::new(),
+            relations_other: OnceLock::new(),
+        }
+    }
+}
+
+impl PreparedPolicySnapshot {
+    pub fn prepare(snapshot: &PolicySnapshot) -> Self {
+        let normalized = snapshot.canonical_normalized();
+        let identity = normalized.identity();
+        let valid = snapshot.validate().is_ok();
+        let requires_column_acl = normalized.requires_column_acl();
+        let mut trusted_functions: BTreeSet<String> = BUILTIN_SAFE_FUNCTIONS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        for f in &normalized.allowed_functions {
+            trusted_functions.insert(f.clone());
+        }
+        let denied_functions: BTreeSet<String> =
+            normalized.denied_functions.iter().cloned().collect();
+        for f in &denied_functions {
+            trusted_functions.remove(f);
+        }
+        Self {
+            normalized,
+            identity,
+            valid,
+            requires_column_acl,
+            trusted_functions,
+            denied_functions,
+            relations_postgres: OnceLock::new(),
+            relations_oracle: OnceLock::new(),
+            relations_other: OnceLock::new(),
+        }
+    }
+
+    fn relation_index_for_dialect(&self, dialect: &str) -> &Result<HashMap<String, String>, ()> {
+        let lowered = dialect.trim().to_ascii_lowercase();
+        let canonical_dialect = match lowered.as_str() {
+            "postgresql" | "pg" => "postgres",
+            "sparksql" => "spark",
+            "mssql" | "sqlserver" => "tsql",
+            other => other,
+        };
+        let (cell, bucket_dialect) = match canonical_dialect {
+            "postgres" => (&self.relations_postgres, "postgres"),
+            "oracle" => (&self.relations_oracle, "oracle"),
+            _ => (&self.relations_other, "mysql"),
+        };
+        cell.get_or_init(|| {
+            let mut idx = HashMap::with_capacity(self.normalized.relations.len());
+            for raw_key in self.normalized.relations.keys() {
+                let norm = normalize_relation_lookup_key(raw_key, bucket_dialect);
+                if idx.insert(norm, raw_key.clone()).is_some() {
+                    return Err(());
+                }
+            }
+            Ok(idx)
+        })
+    }
+}
+
 /// Evaluate an M6 `policy-decision/v1` trusted snapshot against extracted statement AST facts.
 pub fn evaluate_policy_v1(
     input: &PolicyEvaluationInput,
     snapshot: &PolicySnapshot,
     principal: Option<&TrustedPrincipal>,
 ) -> PolicyDecisionReport {
-    let norm_snapshot = snapshot.canonical_normalized();
-    let identity = norm_snapshot.identity();
+    let prepared = PreparedPolicySnapshot::prepare(snapshot);
+    evaluate_policy_v1_prepared(input, &prepared, principal)
+}
+
+/// Evaluate an M6 `policy-decision/v1` pre-prepared snapshot against extracted statement AST facts.
+/// Produces 100% identical decisions and digests to `evaluate_policy_v1`.
+pub fn evaluate_policy_v1_prepared(
+    input: &PolicyEvaluationInput,
+    prepared: &PreparedPolicySnapshot,
+    principal: Option<&TrustedPrincipal>,
+) -> PolicyDecisionReport {
+    let norm_snapshot = &prepared.normalized;
+    let identity = prepared.identity.clone();
     let principal_owned = principal.cloned();
 
-    if snapshot.validate().is_err() {
+    if !prepared.valid {
         return terminal_report(
             PolicyDecision::NeedContext,
             vec!["POLICY_CONTEXT_INVALID_SNAPSHOT".into()],
@@ -772,11 +1004,11 @@ pub fn evaluate_policy_v1(
         );
     }
 
-    // Build dialect-normalized trusted relations map; reject case collisions fail-closed.
-    let mut trusted_relations: BTreeMap<String, &TrustedRelation> = BTreeMap::new();
-    for (raw_key, rel) in &norm_snapshot.relations {
-        let key = normalize_relation_lookup_key(raw_key, &input.dialect);
-        if trusted_relations.insert(key, rel).is_some() {
+    // Look up dialect-normalized trusted relations map (cached O(1) on PreparedPolicySnapshot);
+    // reject case collisions fail-closed.
+    let trusted_relations_idx = match prepared.relation_index_for_dialect(&input.dialect) {
+        Ok(idx) => idx,
+        Err(()) => {
             return terminal_report(
                 PolicyDecision::NeedContext,
                 vec!["POLICY_CONTEXT_INVALID_SNAPSHOT".into()],
@@ -793,29 +1025,50 @@ pub fn evaluate_policy_v1(
                 input.statements.len(),
             );
         }
-    }
+    };
 
-    let principal_codes = evaluate_principal(&norm_snapshot, principal);
+    let principal_codes = evaluate_principal(norm_snapshot, principal);
 
-    let mut trusted_functions: BTreeSet<String> = BUILTIN_SAFE_FUNCTIONS
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    for f in &norm_snapshot.allowed_functions {
-        trusted_functions.insert(f.clone());
-    }
-    let denied_functions: BTreeSet<String> =
-        norm_snapshot.denied_functions.iter().cloned().collect();
-    for f in &denied_functions {
-        trusted_functions.remove(f);
-    }
+    let trusted_functions = &prepared.trusted_functions;
+    let denied_functions = &prepared.denied_functions;
     let side_effect_functions: BTreeSet<&str> = SIDE_EFFECT_FUNCTIONS.iter().copied().collect();
+    let trusted_fn_meta: BTreeMap<String, &TrustedFunctionMetadata> = norm_snapshot
+        .trusted_function_metadata
+        .iter()
+        .map(|(k, v)| (k.trim().to_ascii_uppercase(), v))
+        .collect();
+    let norm_input_dialect = match input.dialect.trim().to_ascii_lowercase().as_str() {
+        "postgresql" | "pg" => "postgres",
+        "sparksql" => "spark",
+        "mssql" | "sqlserver" => "tsql",
+        other => other,
+    }
+    .to_string();
     let denied_labels: BTreeSet<&str> = norm_snapshot
         .denied_labels
         .iter()
         .map(String::as_str)
         .collect();
     let labels_required = !denied_labels.is_empty();
+    let column_acl_active = prepared.requires_column_acl;
+
+    if column_acl_active && norm_snapshot.catalog_stale {
+        return terminal_report(
+            PolicyDecision::NeedContext,
+            vec!["POLICY_CONTEXT_STALE_CATALOG".into()],
+            "INCONCLUSIVE",
+            &input.sql_hash,
+            identity,
+            principal_owned,
+            vec![PolicyDiagnostic {
+                code: "POLICY_STALE_CATALOG".into(),
+                severity: "INCONCLUSIVE".into(),
+                message: policy_reason_message("POLICY_CONTEXT_STALE_CATALOG").into(),
+                statement_index: None,
+            }],
+            input.statements.len(),
+        );
+    }
 
     let mut has_read = false;
     let mut has_write_or_effect = false;
@@ -845,7 +1098,10 @@ pub fn evaluate_policy_v1(
         if stmt.unsupported_relation {
             codes.push("POLICY_DENIED_UNSUPPORTED_AST".into());
         }
-        if stmt.has_locks {
+        if stmt.has_dynamic_sql {
+            codes.push("POLICY_DENIED_DYNAMIC_SQL".into());
+        }
+        if stmt.has_locks || stmt.has_procedural_block {
             codes.push("POLICY_DENIED_SIDE_EFFECT".into());
         }
 
@@ -870,21 +1126,94 @@ pub fn evaluate_policy_v1(
             }
         }
 
+        // Build lookup map of structured function calls (for kind/table-valued inspection).
+        let mut tvf_names: BTreeSet<String> = BTreeSet::new();
+        for fc in &stmt.function_calls {
+            if fc.kind == FunctionKind::TableValued {
+                tvf_names.insert(fc.name.trim().to_ascii_uppercase());
+            } else if fc.kind == FunctionKind::Procedure {
+                codes.push("POLICY_DENIED_SIDE_EFFECT".into());
+            }
+        }
+
         for func in &stmt.functions {
             let up = func.trim().to_ascii_uppercase();
             let tail = up.rsplit('.').next().unwrap_or(&up);
-            if side_effect_functions.contains(up.as_str()) || side_effect_functions.contains(tail) {
+            let head = up.split('.').next().unwrap_or(&up);
+            if side_effect_functions.contains(up.as_str())
+                || side_effect_functions.contains(tail)
+                || side_effect_functions.contains(head)
+            {
                 codes.push("POLICY_DENIED_SIDE_EFFECT".into());
-            } else if denied_functions.contains(&up) || denied_functions.contains(tail) {
+                continue;
+            }
+            if denied_functions.contains(&up) || denied_functions.contains(tail) {
                 codes.push("POLICY_DENIED_FUNCTION".into());
-            } else if !norm_snapshot.allow_unknown_functions && !trusted_functions.contains(&up) {
+                continue;
+            }
+            if let Some(meta) = trusted_fn_meta.get(&up).or_else(|| {
+                if !up.contains('.') {
+                    trusted_fn_meta.get(tail)
+                } else {
+                    None
+                }
+            }) {
+                let dialect_ok = meta.dialects.is_empty()
+                    || meta
+                        .dialects
+                        .iter()
+                        .any(|d| d.trim().eq_ignore_ascii_case(&norm_input_dialect));
+                if !dialect_ok {
+                    codes.push("POLICY_DENIED_UNRESOLVED_FUNCTION".into());
+                } else {
+                    match meta.volatility {
+                        FunctionVolatility::SideEffect => {
+                            codes.push("POLICY_DENIED_SIDE_EFFECT".into());
+                        }
+                        FunctionVolatility::Volatile => {
+                            if norm_snapshot.profile == PolicyProfile::ReadOnly
+                                && !meta.allow_in_read_only
+                            {
+                                codes.push("POLICY_DENIED_FUNCTION".into());
+                            }
+                        }
+                        FunctionVolatility::Unknown => {
+                            codes.push("POLICY_DENIED_UNRESOLVED_FUNCTION".into());
+                        }
+                        FunctionVolatility::Immutable | FunctionVolatility::Stable => {
+                            if norm_snapshot.profile == PolicyProfile::ReadOnly
+                                && !meta.allow_in_read_only
+                            {
+                                codes.push("POLICY_DENIED_FUNCTION".into());
+                            } else if tvf_names.contains(&up)
+                                && meta.kind != FunctionKind::TableValued
+                            {
+                                codes.push("POLICY_DENIED_UNRESOLVED_FUNCTION".into());
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            // Table-valued functions cannot be implicitly allowed via allow_unknown_functions;
+            // they require explicit entry in trustedFunctionMetadata or allowedFunctions.
+            if tvf_names.contains(&up) {
+                if !norm_snapshot.allowed_functions.contains(&up) {
+                    codes.push("POLICY_DENIED_UNRESOLVED_FUNCTION".into());
+                }
+                continue;
+            }
+            if !norm_snapshot.allow_unknown_functions && !trusted_functions.contains(&up) {
                 codes.push("POLICY_DENIED_UNRESOLVED_FUNCTION".into());
             }
         }
 
         for rel in &stmt.relations {
             let key = normalize_relation_lookup_key(&rel.canonical_key, &input.dialect);
-            match trusted_relations.get(&key) {
+            match trusted_relations_idx
+                .get(&key)
+                .and_then(|raw| norm_snapshot.relations.get(raw))
+            {
                 None => {
                     if !norm_snapshot.allow_unknown_relations {
                         codes.push("POLICY_DENIED_UNRESOLVED_RELATION".into());
@@ -900,6 +1229,71 @@ pub fn evaluate_policy_v1(
                                 if labels.iter().any(|l| denied_labels.contains(l.as_str())) {
                                     codes.push("POLICY_DENIED_SENSITIVITY_LABEL".into());
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Transitive column ACL & view resolution enforcement.
+        if column_acl_active
+            || stmt.has_unresolved_view
+            || stmt.has_view_cycle
+            || stmt.has_unresolved_column
+        {
+            if stmt.has_unresolved_view || stmt.has_view_cycle {
+                codes.push("POLICY_CONTEXT_UNRESOLVED_VIEW".into());
+            }
+            if stmt.has_unresolved_column {
+                codes.push("POLICY_CONTEXT_UNRESOLVED_COLUMN".into());
+            }
+            for cref in &stmt.column_refs {
+                let rel_key = normalize_relation_lookup_key(&cref.relation, &input.dialect);
+                let col_lower = cref.column.trim().to_ascii_lowercase();
+
+                // Evaluate explicit column grants for principal & roles; DENY always overrides ALLOW.
+                let mut explicit_allow = false;
+                let mut explicit_deny = false;
+                if let Some(p) = principal {
+                    for g in &norm_snapshot.column_grants {
+                        let g_rel = normalize_relation_lookup_key(&g.relation, &input.dialect);
+                        let g_col = g.column.trim().to_ascii_lowercase();
+                        let target_match = g_rel == rel_key && (g_col == "*" || g_col == col_lower);
+                        if !target_match {
+                            continue;
+                        }
+                        let subj_match = g.principal_or_role == "*"
+                            || g.principal_or_role == p.principal_id
+                            || p.roles.iter().any(|r| r == &g.principal_or_role);
+                        if subj_match {
+                            match g.effect {
+                                GrantEffect::Deny => explicit_deny = true,
+                                GrantEffect::Allow => explicit_allow = true,
+                            }
+                        }
+                    }
+                }
+                if explicit_deny {
+                    codes.push("POLICY_DENIED_COLUMN_ACL".into());
+                    continue;
+                }
+
+                if let Some(trusted) = trusted_relations_idx
+                    .get(&rel_key)
+                    .and_then(|raw| norm_snapshot.relations.get(raw))
+                {
+                    if labels_required && !trusted.column_labels.is_empty() {
+                        let col_labels = trusted
+                            .column_labels
+                            .iter()
+                            .find(|(k, _)| k.trim().to_ascii_lowercase() == col_lower)
+                            .map(|(_, v)| v);
+                        if let Some(labels) = col_labels {
+                            if labels.iter().any(|l| denied_labels.contains(l.as_str()))
+                                && !explicit_allow
+                            {
+                                codes.push("POLICY_DENIED_SENSITIVITY_LABEL".into());
                             }
                         }
                     }
@@ -1009,6 +1403,7 @@ mod tests {
             TrustedRelation {
                 kind: "table".into(),
                 sensitivity_labels: Some(vec![]),
+                ..Default::default()
             },
         );
         s.relations.insert(
@@ -1016,6 +1411,7 @@ mod tests {
             TrustedRelation {
                 kind: "table".into(),
                 sensitivity_labels: Some(vec!["PII".into()]),
+                ..Default::default()
             },
         );
         s.relations.insert(
@@ -1023,6 +1419,7 @@ mod tests {
             TrustedRelation {
                 kind: "table".into(),
                 sensitivity_labels: None,
+                ..Default::default()
             },
         );
         s.denied_labels = vec!["PII".into()];
@@ -1041,9 +1438,18 @@ mod tests {
                 is_write_target: false,
             }],
             functions: funcs.into_iter().map(str::to_string).collect(),
+            function_calls: vec![],
+            column_refs: vec![],
             unsupported_relation: false,
             has_locks: false,
             has_nested_write_cte: false,
+            has_dynamic_sql: false,
+            has_procedural_block: false,
+            has_table_function: false,
+            has_bind_parameters: false,
+            has_unresolved_column: false,
+            has_unresolved_view: false,
+            has_view_cycle: false,
         }
     }
 
@@ -1074,6 +1480,7 @@ mod tests {
             TrustedRelation {
                 kind: "table".into(),
                 sensitivity_labels: Some(vec![]),
+                ..Default::default()
             },
         );
         let insert_stmt = PolicyStatementFacts {
@@ -1094,9 +1501,18 @@ mod tests {
                 },
             ],
             functions: vec![],
+            function_calls: vec![],
+            column_refs: vec![],
             unsupported_relation: false,
             has_locks: false,
             has_nested_write_cte: false,
+            has_dynamic_sql: false,
+            has_procedural_block: false,
+            has_table_function: false,
+            has_bind_parameters: false,
+            has_unresolved_column: false,
+            has_unresolved_view: false,
+            has_view_cycle: false,
         };
         let input = PolicyEvaluationInput {
             dialect: "postgres".into(),
@@ -1139,9 +1555,18 @@ mod tests {
                 is_write_target: true,
             }],
             functions: vec![],
+            function_calls: vec![],
+            column_refs: vec![],
             unsupported_relation: false,
             has_locks: false,
             has_nested_write_cte: true,
+            has_dynamic_sql: false,
+            has_procedural_block: false,
+            has_table_function: false,
+            has_bind_parameters: false,
+            has_unresolved_column: false,
+            has_unresolved_view: false,
+            has_view_cycle: false,
         };
         let input = PolicyEvaluationInput {
             dialect: "postgres".into(),

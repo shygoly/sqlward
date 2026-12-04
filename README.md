@@ -6,7 +6,7 @@ runtime)**.
 
 > **Apache-2.0 Open Source · Zero SQL Execution · Zero Python Dependency**
 > Single static native CLI/HTTP/MCP binary (`sqlward`) and a 2.6 MiB gzipped
-> WebAssembly module (`@sqlward/wasm`) powered by `polyglot-sql` (`0.14.4`).
+> WebAssembly module (`@szdatatalk/sqlward` / `sqlward`) powered by `polyglot-sql` (`0.14.4`).
 
 ## Why SqlWard
 
@@ -57,7 +57,15 @@ cargo build --release -p sqlward-cli --locked
 ./target/release/sqlward mcp-stdio
 ```
 
-### 2. Full-SQL WebAssembly runtime (`@sqlward/wasm`, Node.js / Browser / Workers)
+### 2. Full-SQL WebAssembly runtime (`@szdatatalk/sqlward` / `sqlward`, Node.js / Browser / Workers)
+
+```bash
+npm install @szdatatalk/sqlward
+# or unscoped convenience wrapper:
+npm install sqlward
+```
+
+From source:
 
 ```bash
 # Build the wasm32 module (~2.6 MiB gzipped, zero JS glue generators)
@@ -71,7 +79,7 @@ SQLWARD_WASM_PATH=../../native/target/wasm32-unknown-unknown/release/sqlward_was
 ```
 
 ```js
-import { instantiateWasm, analyzeDbtBatched } from "@sqlward/wasm";
+import { instantiateWasm, analyzeDbtBatched } from "@szdatatalk/sqlward";
 
 const sw = await instantiateWasm("./sqlward_wasm.wasm");
 
@@ -100,7 +108,7 @@ const decision = sw.evaluatePolicy({
 // decision.decision === "DENY"
 ```
 
-### 3. TypeScript HTTP SDK (`@sqlward/sdk`) & Glue (`@sqlward/glue`)
+### 3. TypeScript HTTP SDK (`@szdatatalk/sqlward-sdk`) & Glue (`@szdatatalk/sqlward-glue`)
 
 ```bash
 cd packages/sdk && npm ci && npm run build && npm test
@@ -112,10 +120,11 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
 - `native/` — 9-crate pure-Rust workspace (`sqlward-ir`, `sqlward-binding`,
   `sqlward-lineage`, `sqlward-adapter-polyglot`, `sqlward-policy`,
   `sqlward-adapters`, `sqlward-worker`, `sqlward-cli`, `sqlward-wasm`).
-- `packages/wasm/` — `@sqlward/wasm` zero-dependency Node/Worker wrapper over
+- `packages/wasm/` — `@szdatatalk/sqlward` zero-dependency Node/Worker wrapper over
   `sqlward_wasm.wasm` C-ABI exports.
-- `packages/sdk/` — `@sqlward/sdk` zero-runtime-dependency TypeScript HTTP client.
-- `packages/glue/` — `@sqlward/glue` canonical JSON, strict schema validation,
+- `packages/sqlward/` — `sqlward` unscoped convenience wrapper re-exporting `@szdatatalk/sqlward`.
+- `packages/sdk/` — `@szdatatalk/sqlward-sdk` zero-runtime-dependency TypeScript HTTP client.
+- `packages/glue/` — `@szdatatalk/sqlward-glue` canonical JSON, strict schema validation,
   and bounded child-process adapter.
 - `contracts/` — versioned JSON Schemas and OpenAPI specification.
 - `docs/architecture/` — architecture baseline and naming ADRs.

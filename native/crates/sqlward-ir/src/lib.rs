@@ -221,6 +221,55 @@ pub struct PolicyRelationRef {
     pub is_write_target: bool,
 }
 
+/// Classification of a SQL function invocation extracted from the AST.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FunctionKind {
+    Scalar,
+    Aggregate,
+    Window,
+    TableValued,
+    Procedure,
+    #[default]
+    Unknown,
+}
+
+/// Structured function call fact extracted from a SQL statement AST.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyFunctionCall {
+    pub name: String,
+    #[serde(default)]
+    pub kind: FunctionKind,
+    #[serde(default)]
+    pub schema_qualified: bool,
+}
+
+/// Clause/context where a physical source column is referenced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnDepUsage {
+    Projection,
+    Filter,
+    Join,
+    GroupBy,
+    OrderBy,
+    Window,
+    ViewInternal,
+    Wildcard,
+}
+
+/// Resolved physical source column dependency extracted for transitive column ACL.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyColumnRef {
+    pub relation: String,
+    pub column: String,
+    pub usage: ColumnDepUsage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_view: Option<String>,
+}
+
 /// Parser-independent per-statement AST facts consumed by M6 `policy-decision/v1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -235,11 +284,29 @@ pub struct PolicyStatementFacts {
     #[serde(default)]
     pub functions: Vec<String>,
     #[serde(default)]
+    pub function_calls: Vec<PolicyFunctionCall>,
+    #[serde(default)]
+    pub column_refs: Vec<PolicyColumnRef>,
+    #[serde(default)]
     pub unsupported_relation: bool,
     #[serde(default)]
     pub has_locks: bool,
     #[serde(default)]
     pub has_nested_write_cte: bool,
+    #[serde(default)]
+    pub has_dynamic_sql: bool,
+    #[serde(default)]
+    pub has_procedural_block: bool,
+    #[serde(default)]
+    pub has_table_function: bool,
+    #[serde(default)]
+    pub has_bind_parameters: bool,
+    #[serde(default)]
+    pub has_unresolved_column: bool,
+    #[serde(default)]
+    pub has_unresolved_view: bool,
+    #[serde(default)]
+    pub has_view_cycle: bool,
 }
 
 fn sort_value(value: serde_json::Value) -> serde_json::Value {

@@ -3,12 +3,18 @@
 //! Uses pinned `polyglot-sql` 0.14.4. Never silently falls back. Production
 //! promotion remains blocked until differential acceptance + owner approval.
 
+pub mod column_deps;
 mod insert_lineage;
 pub mod policy_facts;
 
-pub use policy_facts::{extract_policy_facts, has_dynamic_template_markers, ExtractedPolicyFacts};
+pub use column_deps::{extract_statement_column_deps, ColumnAclCatalog, ColumnDepExtraction};
+pub use policy_facts::{
+    extract_policy_facts, extract_policy_facts_with_catalog, has_dynamic_template_markers,
+    ExtractedPolicyFacts,
+};
 pub use sqlward_binding::{fold_ident, identifier_policy, normalize_dialect};
 
+use polyglot_sql::traversal::{ExpressionWalk, TreeContext};
 use polyglot_sql::{parse, DialectType, Expression};
 use sqlward_ir::{IrDocument, IrStatement, UnsupportedNode};
 use sqlward_lineage::ExpectedEdge;
@@ -16,6 +22,9 @@ use thiserror::Error;
 
 pub const ADAPTER_VERSION: &str = "0.3.2";
 pub const UPSTREAM_PIN: &str = "polyglot-sql@0.14.4";
+pub const MAX_DEFAULT_SQL_BYTES: usize = 2_000_000;
+pub const MAX_DEFAULT_AST_NODES: usize = 50_000;
+pub const MAX_DEFAULT_AST_DEPTH: usize = 128;
 
 #[derive(Debug, Error)]
 pub enum AdapterError {
@@ -58,9 +67,124 @@ pub fn adapt_sql_stub(dialect: &str, _sql_fingerprint: &str) -> Result<IrDocumen
     ))
 }
 
-pub fn parse_expressions(sql: &str, dialect: &str) -> Result<Vec<Expression>, AdapterError> {
+fn lexical_nesting_depth(sql: &str) -> usize {
+    let mut depth = 0usize;
+    let mut max_depth = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut prev_escape = false;
+    for ch in sql.chars() {
+        if in_single {
+            if ch == '\'' && !prev_escape {
+                in_single = false;
+            }
+            prev_escape = ch == '\\' && !prev_escape;
+            continue;
+        }
+        if in_double {
+            if ch == '"' && !prev_escape {
+                in_double = false;
+            }
+            prev_escape = ch == '\\' && !prev_escape;
+            continue;
+        }
+        match ch {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '(' => {
+                depth += 1;
+                if depth > max_depth {
+                    max_depth = depth;
+                }
+            }
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max_depth
+}
+
+pub fn ast_max_depth(expr: &Expression) -> usize {
+    let ctx = TreeContext::build(expr);
+    let count = expr.count(|_| true);
+    let mut max_d = 0usize;
+    for id in 0..count {
+        let d = ctx.depth_of(id);
+        if d > max_d {
+            max_d = d;
+        }
+    }
+    max_d
+}
+
+fn is_invalid_top_level_fragment(expr: &Expression) -> bool {
+    matches!(
+        expr,
+        Expression::Command(_)
+            | Expression::Column(_)
+            | Expression::Identifier(_)
+            | Expression::Literal(_)
+            | Expression::Var(_)
+            | Expression::Placeholder(_)
+    )
+}
+
+pub fn parse_expressions_bounded(
+    sql: &str,
+    dialect: &str,
+    max_bytes: usize,
+    max_ast_nodes: usize,
+    max_ast_depth: usize,
+) -> Result<Vec<Expression>, AdapterError> {
     let dt = dialect_type(dialect)?;
-    parse(sql, dt).map_err(|e| AdapterError::Parse(sanitize_err(&e.to_string())))
+    if sql.len() > max_bytes {
+        return Err(AdapterError::Parse(
+            "input exceeds configured SQL byte limit".into(),
+        ));
+    }
+    if sql.trim().is_empty() {
+        return Err(AdapterError::Parse("empty SQL input".into()));
+    }
+    if lexical_nesting_depth(sql) > max_ast_depth {
+        return Err(AdapterError::Parse(
+            "input exceeds configured nesting depth limit".into(),
+        ));
+    }
+    let exprs = parse(sql, dt).map_err(|e| AdapterError::Parse(sanitize_err(&e.to_string())))?;
+    if exprs.is_empty() {
+        return Err(AdapterError::Parse("empty statement list".into()));
+    }
+    let mut total_nodes = 0usize;
+    for expr in &exprs {
+        if is_invalid_top_level_fragment(expr) {
+            return Err(AdapterError::Parse(
+                "unrecognized or malformed SQL statement syntax".into(),
+            ));
+        }
+        let n = expr.count(|_| true);
+        total_nodes = total_nodes.saturating_add(n);
+        if total_nodes > max_ast_nodes {
+            return Err(AdapterError::Parse(
+                "parsed AST exceeds configured node limit".into(),
+            ));
+        }
+        if ast_max_depth(expr) > max_ast_depth {
+            return Err(AdapterError::Parse(
+                "parsed AST exceeds configured depth limit".into(),
+            ));
+        }
+    }
+    Ok(exprs)
+}
+
+pub fn parse_expressions(sql: &str, dialect: &str) -> Result<Vec<Expression>, AdapterError> {
+    parse_expressions_bounded(
+        sql,
+        dialect,
+        MAX_DEFAULT_SQL_BYTES,
+        MAX_DEFAULT_AST_NODES,
+        MAX_DEFAULT_AST_DEPTH,
+    )
 }
 
 fn sanitize_err(msg: &str) -> String {
@@ -140,11 +264,15 @@ pub fn analyze_sql_with_options(
                 notes.extend(r.notes);
                 statements.push(r.ir_statement);
             }
-            Expression::Select(_) => {
+            Expression::Select(_)
+            | Expression::Union(_)
+            | Expression::Intersect(_)
+            | Expression::Except(_) => {
                 notes.push("NO_LINEAGE".into());
                 statements.push(IrStatement::Unsupported(UnsupportedNode {
                     reason_code: "NO_LINEAGE".into(),
-                    message: "standalone SELECT produces no column lineage edges".into(),
+                    message: "standalone SELECT/set-operation produces no column lineage edges"
+                        .into(),
                     source_span: None,
                     upstream_node_kind: Some("Select".into()),
                 }));

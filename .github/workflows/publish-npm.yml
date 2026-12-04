@@ -1,0 +1,144 @@
+name: Publish npm Packages (Auto after CI)
+
+on:
+  workflow_run:
+    workflows: ["CI (Pure Rust + WASM)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run npm publish --dry-run without uploading to npmjs.org"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-npm:
+    name: Build, verify & publish unpublished npm versions
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    environment: npm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      # Node 24 ships npm >= 11.5.1, required for npm Trusted Publishing (OIDC).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Check whether any of the 4 npm packages has an unpublished version
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          PENDING=""
+          for dir in packages/wasm packages/sqlward packages/glue packages/sdk; do
+            NAME="$(node -p "require('./${dir}/package.json').name")"
+            VER="$(node -p "require('./${dir}/package.json').version")"
+            if npm view "${NAME}@${VER}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+              echo "SKIP: ${NAME}@${VER} is already published on npmjs.org"
+            else
+              echo "NEED_PUBLISH: ${NAME}@${VER} (${dir})"
+              PENDING="${PENDING} ${dir}"
+            fi
+          done
+          PENDING="$(echo "$PENDING" | xargs)"
+          echo "pending=${PENDING}" >> "$GITHUB_OUTPUT"
+          if [ -z "$PENDING" ]; then
+            echo "All 4 npm packages are already published at current versions."
+          fi
+
+      - name: Install Rust wasm32 toolchain
+        if: steps.check.outputs.pending != ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Build sqlward_wasm.wasm and run package verification
+        if: steps.check.outputs.pending != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd native && cargo build --locked --release -p sqlward-wasm --target wasm32-unknown-unknown)
+          (cd packages/wasm && npm run stage-wasm && SQLWARD_WASM_PATH="$PWD/wasm/sqlward_wasm.wasm" npm test)
+          (cd packages/sdk && npm ci && npm run build && npm test)
+          (cd packages/glue && npm ci && npm test)
+
+      - name: Publish unpublished packages (OIDC Trusted Publishing or NPM_TOKEN)
+        if: steps.check.outputs.pending != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --version
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "Auth mode: NPM_TOKEN (automation token)"
+          else
+            echo "Auth mode: npm Trusted Publishing (OIDC, id-token: write)"
+            # Remove empty authToken placeholder written by setup-node when no secret is set
+            # so npm CLI uses native OIDC exchange cleanly.
+            if [ -f "${NPM_CONFIG_USERCONFIG:-}" ]; then
+              grep -v '_authToken' "${NPM_CONFIG_USERCONFIG}" > "${NPM_CONFIG_USERCONFIG}.tmp" || true
+              mv "${NPM_CONFIG_USERCONFIG}.tmp" "${NPM_CONFIG_USERCONFIG}"
+            fi
+          fi
+
+          EXTRA_ARGS=(--access public --registry=https://registry.npmjs.org)
+          if [ "${DRY_RUN}" = "true" ]; then
+            EXTRA_ARGS+=(--dry-run)
+          else
+            EXTRA_ARGS+=(--provenance)
+          fi
+
+          {
+            echo "## SqlWard npm Publish Summary"
+            echo ""
+            echo "| Package | Version | Result |"
+            echo "| --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Publish in strict dependency order: @szdatatalk/sqlward MUST precede sqlward
+          for dir in packages/wasm packages/sqlward packages/glue packages/sdk; do
+            NAME="$(node -p "require('./${dir}/package.json').name")"
+            VER="$(node -p "require('./${dir}/package.json').version")"
+            if npm view "${NAME}@${VER}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+              echo "SKIP: ${NAME}@${VER} already published"
+              echo "| \`${NAME}\` | \`${VER}\` | Skipped (already published) |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            echo "=== Publishing ${NAME}@${VER} from ${dir} ==="
+            if (cd "${dir}" && npm publish "${EXTRA_ARGS[@]}"); then
+              if [ "${DRY_RUN}" = "true" ]; then
+                echo "| \`${NAME}\` | \`${VER}\` | Dry-run PASS |" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "| \`${NAME}\` | \`${VER}\` | Published |" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            else
+              echo "| \`${NAME}\` | \`${VER}\` | Failed |" >> "$GITHUB_STEP_SUMMARY"
+              if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+                {
+                  echo ""
+                  echo "> Hint: Configure npm Trusted Publishing for \`${NAME}\` (repo \`${GITHUB_REPOSITORY}\`, workflow \`publish-npm.yml\`, environment \`npm\`), or add an \`NPM_TOKEN\` secret to the \`npm\` GitHub Environment."
+                } >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit 1
+            fi
+          done

@@ -1,11 +1,28 @@
 {
-  "name": "@sqlward/glue",
+  "name": "@szdatatalk/sqlward-glue",
   "version": "0.3.2",
   "description": "Node.js glue layer over the Rust native SqlWard CLI (strict JSON, canonical digests, bounded child process).",
   "type": "module",
   "main": "./src/index.mjs",
   "exports": {
-    ".": "./src/index.mjs"
+    ".": "./src/index.mjs",
+    "./dbt": "./src/dbt/pilot.mjs"
+  },
+  "files": [
+    "src/**",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "sqlward",
+    "sql",
+    "lineage",
+    "dbt",
+    "canonical-json",
+    "data-governance"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "test": "node --test"

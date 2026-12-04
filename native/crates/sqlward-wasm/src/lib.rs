@@ -12,11 +12,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlward_adapter_polyglot::{
-    analyze_sql_with_options, extract_policy_facts, AnalyzeOptions, CatalogMap, ADAPTER_VERSION,
-    UPSTREAM_PIN,
+    analyze_sql_with_options, extract_policy_facts_with_catalog, AnalyzeOptions, CatalogMap,
+    ColumnAclCatalog, ExtractedPolicyFacts, ADAPTER_VERSION, UPSTREAM_PIN,
 };
 use sqlward_adapters::{
     bind::{build_binding_report, BindingReportRequest},
+    context_retrieval::{retrieve_semantic_context, SemanticContextRequest},
     dbt::{
         analyze_dbt_project, diff_dbt_snapshots, impact_dbt_node, seal_dbt_snapshot,
         DbtDiffRequest, DbtImpactRequest, DbtProjectAnalysisRequest, DbtProjectSnapshot,
@@ -33,7 +34,12 @@ use sqlward_lineage::{
     bound_graph_from_edges, canonical_graph_digest, impact_downstream, impact_upstream,
 };
 use sqlward_policy::{
-    m6_policy::{evaluate_policy_v1, PolicyEvaluationInput, PolicySnapshot, TrustedPrincipal},
+    m6_policy::{
+        evaluate_policy_v1, evaluate_policy_v1_prepared, PolicyDecision, PolicyDecisionReport,
+        PolicyDiagnostic, PolicyEvaluationInput, PolicySnapshot, PreparedPolicySnapshot,
+        TrustedPrincipal, POLICY_CONTRACT_VERSION, POLICY_FUNCTION_REGISTRY_VERSION,
+        POLICY_REASON_VERSION,
+    },
     m6_receipt::{
         verify_decision_receipt_v1, DecisionReceipt, ReceiptKey, ReceiptKeyRegistry,
         ReceiptKeyState,
@@ -41,7 +47,7 @@ use sqlward_policy::{
     WorkflowEvidenceBundleV1,
 };
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::slice;
 use wasm_bindgen::prelude::*;
 
@@ -196,11 +202,16 @@ pub fn parse_column_bounded(req_json: &str) -> Result<String, String> {
         .into_iter()
         .map(|(target, edges)| json!({"targetTable": target, "edges": edges, "warnings": []}))
         .collect();
-    let status = if analyzed
-        .notes
-        .iter()
-        .any(|n| n.contains("INCONCLUSIVE") || n.contains("UNSUPPORTED"))
-    {
+    let status = if analyzed.notes.iter().any(|n| {
+        n.contains("INCONCLUSIVE")
+            || n.contains("UNSUPPORTED")
+            || n.contains("UNRESOLVED_COLUMN")
+            || n.contains("TARGET_COLUMNS_UNKNOWN")
+            || n.contains("DIALECT_SETTING_REQUIRED")
+            || n.contains("CATALOG_CASE_COLLISION")
+            || n.contains("star_without_")
+            || n.contains("projection_arity_mismatch")
+    }) {
         "INCONCLUSIVE"
     } else {
         "OK"
@@ -240,13 +251,28 @@ pub fn evaluate_policy_bounded(req_json: &str) -> Result<String, String> {
     }
     let req: PolicyEvalWasmReq =
         serde_json::from_str(req_json).map_err(|e| format!("policy request json: {e}"))?;
-    let facts = extract_policy_facts(
+    let acl_catalog = if req.snapshot.requires_column_acl() {
+        let mut cat = ColumnAclCatalog::default();
+        for (k, rel) in &req.snapshot.relations {
+            if let Some(cols) = &rel.columns {
+                cat.table_columns.insert(k.clone(), cols.clone());
+            }
+            if rel.kind.eq_ignore_ascii_case("view") || rel.view_sql.is_some() {
+                cat.views.insert(k.clone(), rel.view_sql.clone());
+            }
+        }
+        Some(cat)
+    } else {
+        None
+    };
+    let facts = extract_policy_facts_with_catalog(
         &req.sql,
         &req.dialect,
         req.default_schema.as_deref(),
         MAX_WASM_INPUT_BYTES,
         50_000,
         req.case_setting_provided,
+        acl_catalog.as_ref(),
     );
     let eval_input = PolicyEvaluationInput {
         dialect: facts.dialect,
@@ -260,6 +286,249 @@ pub fn evaluate_policy_bounded(req_json: &str) -> Result<String, String> {
     };
     let report = evaluate_policy_v1(&eval_input, &req.snapshot, req.principal.as_ref());
     serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+const MAX_PREPARED_SESSIONS: usize = 16;
+const MAX_PREPARED_FACTS_CACHE: usize = 256;
+
+struct WasmPreparedSession {
+    tenant_id: String,
+    prepared: PreparedPolicySnapshot,
+    acl_catalog: Option<ColumnAclCatalog>,
+    facts_cache: HashMap<String, ExtractedPolicyFacts>,
+    cache_order: VecDeque<String>,
+}
+
+struct WasmSessionStore {
+    next_id: u64,
+    sessions: HashMap<String, WasmPreparedSession>,
+    order: VecDeque<String>,
+}
+
+impl WasmSessionStore {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            sessions: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+}
+
+thread_local! {
+    static PREPARED_SESSIONS: RefCell<WasmSessionStore> = RefCell::new(WasmSessionStore::new());
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreparePolicyWasmReq {
+    tenant_id: String,
+    snapshot: PolicySnapshot,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreparedPolicyEvalWasmReq {
+    handle: String,
+    dialect: String,
+    sql: String,
+    #[serde(default)]
+    principal: Option<TrustedPrincipal>,
+    #[serde(default)]
+    default_schema: Option<String>,
+    #[serde(default)]
+    case_setting_provided: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EvictPolicyWasmReq {
+    handle: String,
+}
+
+/// Prepare and cache a tenant-scoped `PolicySnapshot` + indexed `ColumnAclCatalog` inside WASM
+/// so warm queries against 100/1000/5000-table catalogs execute in O(1) without re-serializing
+/// or re-indexing the catalog on every call.
+pub fn prepare_policy_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: PreparePolicyWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("prepare policy json: {e}"))?;
+    let tenant_id = req.tenant_id.trim().to_string();
+    if tenant_id.is_empty() {
+        return Err("tenantId must be non-empty".into());
+    }
+    let prepared = PreparedPolicySnapshot::prepare(&req.snapshot);
+    let acl_catalog = if prepared.requires_column_acl {
+        let mut cat = ColumnAclCatalog::default();
+        for (k, rel) in &prepared.normalized.relations {
+            if let Some(cols) = &rel.columns {
+                cat.table_columns.insert(k.clone(), cols.clone());
+            }
+            if rel.kind.eq_ignore_ascii_case("view") || rel.view_sql.is_some() {
+                cat.views.insert(k.clone(), rel.view_sql.clone());
+            }
+        }
+        cat.build_index();
+        Some(cat)
+    } else {
+        None
+    };
+
+    let policy_digest = prepared.identity.digest.clone();
+    let catalog_version = prepared.normalized.catalog_version.clone();
+    let relation_count = prepared.normalized.relations.len();
+
+    let handle = PREPARED_SESSIONS.with(|cell| {
+        let mut store = cell.borrow_mut();
+        let id = store.next_id;
+        store.next_id = store.next_id.wrapping_add(1);
+        let handle = format!("ps-{id}-{}", &policy_digest[..12]);
+        if store.sessions.len() >= MAX_PREPARED_SESSIONS {
+            if let Some(oldest) = store.order.pop_front() {
+                store.sessions.remove(&oldest);
+            }
+        }
+        store.order.push_back(handle.clone());
+        store.sessions.insert(
+            handle.clone(),
+            WasmPreparedSession {
+                tenant_id: tenant_id.clone(),
+                prepared,
+                acl_catalog,
+                facts_cache: HashMap::new(),
+                cache_order: VecDeque::new(),
+            },
+        );
+        handle
+    });
+
+    Ok(json!({
+        "handle": handle,
+        "tenantId": tenant_id,
+        "policyDigest": policy_digest,
+        "catalogVersion": catalog_version,
+        "relationCount": relation_count,
+    })
+    .to_string())
+}
+
+pub fn evaluate_policy_prepared_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: PreparedPolicyEvalWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("prepared eval json: {e}"))?;
+    let sql_hash = sha256_hex(req.sql.as_bytes());
+    let report = PREPARED_SESSIONS.with(|cell| -> Result<PolicyDecisionReport, String> {
+        let mut store = cell.borrow_mut();
+        let session = store
+            .sessions
+            .get_mut(&req.handle)
+            .ok_or_else(|| "POLICY_SESSION_NOT_FOUND: unknown or evicted handle".to_string())?;
+
+        if let Some(p) = &req.principal {
+            if p.tenant_id.as_deref() != Some(session.tenant_id.as_str()) {
+                return Ok(PolicyDecisionReport {
+                    contract_version: POLICY_CONTRACT_VERSION.into(),
+                    reason_code_version: POLICY_REASON_VERSION.into(),
+                    function_registry_version: POLICY_FUNCTION_REGISTRY_VERSION.into(),
+                    decision: PolicyDecision::Deny,
+                    parse_status: "SKIPPED".into(),
+                    sql_hash,
+                    statement_count: 0,
+                    policy_snapshot: session.prepared.identity.clone(),
+                    principal: Some(p.clone()),
+                    statements: Vec::new(),
+                    reason_codes: vec!["POLICY_DENIED_PRINCIPAL".into()],
+                    reason_details: vec![
+                        "trusted principal tenant does not match prepared policy session tenant"
+                            .into(),
+                    ],
+                    diagnostics: vec![PolicyDiagnostic {
+                        code: "POLICY_SESSION_TENANT_MISMATCH".into(),
+                        severity: "ERROR".into(),
+                        message: "cross-tenant prepared session access denied".into(),
+                        statement_index: None,
+                    }],
+                });
+            }
+        }
+
+        let cache_key = format!(
+            "{}|{}|{}|{}",
+            req.dialect.to_ascii_lowercase(),
+            req.default_schema.as_deref().unwrap_or(""),
+            req.case_setting_provided,
+            sql_hash
+        );
+
+        let facts = if !session.prepared.normalized.catalog_stale {
+            if let Some(hit) = session.facts_cache.get(&cache_key) {
+                hit.clone()
+            } else {
+                let extracted = extract_policy_facts_with_catalog(
+                    &req.sql,
+                    &req.dialect,
+                    req.default_schema.as_deref(),
+                    MAX_WASM_INPUT_BYTES,
+                    50_000,
+                    req.case_setting_provided,
+                    session.acl_catalog.as_ref(),
+                );
+                if session.facts_cache.len() >= MAX_PREPARED_FACTS_CACHE {
+                    if let Some(oldest) = session.cache_order.pop_front() {
+                        session.facts_cache.remove(&oldest);
+                    }
+                }
+                session.cache_order.push_back(cache_key.clone());
+                session.facts_cache.insert(cache_key, extracted.clone());
+                extracted
+            }
+        } else {
+            extract_policy_facts_with_catalog(
+                &req.sql,
+                &req.dialect,
+                req.default_schema.as_deref(),
+                MAX_WASM_INPUT_BYTES,
+                50_000,
+                req.case_setting_provided,
+                session.acl_catalog.as_ref(),
+            )
+        };
+
+        let eval_input = PolicyEvaluationInput {
+            dialect: facts.dialect,
+            sql_hash,
+            has_dynamic_templates: facts.has_dynamic_templates,
+            statements: facts.statements,
+            parse_error: facts.parse_error,
+            input_bounds_violation: facts.input_bounds_violation,
+            ast_limit_violation: facts.ast_limit_violation,
+            dialect_setting_required: facts.dialect_setting_required,
+        };
+        Ok(evaluate_policy_v1_prepared(
+            &eval_input,
+            &session.prepared,
+            req.principal.as_ref(),
+        ))
+    })?;
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+pub fn evict_policy_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: EvictPolicyWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("evict policy json: {e}"))?;
+    let removed = PREPARED_SESSIONS.with(|cell| {
+        let mut store = cell.borrow_mut();
+        store.order.retain(|h| h != &req.handle);
+        store.sessions.remove(&req.handle).is_some()
+    });
+    Ok(json!({ "evicted": removed, "handle": req.handle }).to_string())
 }
 
 #[derive(Deserialize)]
@@ -656,6 +925,36 @@ pub unsafe extern "C" fn sw_wasm_interop_verify(ptr: *const u8, len: usize) -> i
     run_single_json(ptr, len, |s| {
         dispatch_adapter_bounded::<EntitlementVerifyRequest, _, _>(s, verify_local_entitlement)
     })
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_context_retrieve(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, |s| {
+        dispatch_adapter_bounded::<SemanticContextRequest, _, _>(s, retrieve_semantic_context)
+    })
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_prepare_policy(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, prepare_policy_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_policy_eval_prepared(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, evaluate_policy_prepared_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_evict_policy(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, evict_policy_bounded)
 }
 
 /// # Safety

@@ -47,6 +47,64 @@ impl ScopeEnv {
         self.ctes.get(name).or_else(|| self.by_alias.get(name))
     }
 
+    /// Resolve a `FROM`/`JOIN` alias before falling back to CTEs (used for column qualifiers
+    /// inside a SELECT whose FROM clause explicitly aliases a table or derived subquery).
+    pub fn resolve_from_alias(&self, name: &str) -> Option<&RelationBinding> {
+        self.relations
+            .iter()
+            .rev()
+            .find(|r| {
+                r.alias.as_deref() == Some(name)
+                    || r.fqn == name
+                    || r.fqn.rsplit_once('.').map(|(_, n)| n) == Some(name)
+            })
+            .or_else(|| self.resolve_table(name))
+    }
+
+    /// Resolve an unqualified column across relations in scope.
+    /// - Single relation in scope: returns that relation.
+    /// - Multiple relations: returns `Some(rel)` ONLY when every relation in scope has known
+    ///   catalog/CTE columns and exactly one contains `col_name` (fail-closed otherwise).
+    pub fn resolve_unqualified_column(&self, col_name: &str) -> Option<&RelationBinding> {
+        if self.relations.len() == 1 {
+            return Some(&self.relations[0]);
+        }
+        if self.relations.is_empty() {
+            return None;
+        }
+        if !self.relations.iter().all(|r| r.columns.is_some()) {
+            return None;
+        }
+        let mut matched: Option<&RelationBinding> = None;
+        for rel in &self.relations {
+            if let Some(cols) = &rel.columns {
+                let has_col = cols
+                    .iter()
+                    .any(|c| c == col_name || c.eq_ignore_ascii_case(col_name));
+                if has_col {
+                    if matched.is_some() {
+                        return None; // ambiguous across multiple relations
+                    }
+                    matched = Some(rel);
+                }
+            }
+        }
+        matched
+    }
+
+    pub fn ctes(&self) -> &BTreeMap<String, RelationBinding> {
+        &self.ctes
+    }
+
+    /// Create a fresh child scope containing only the CTE definitions from `self`.
+    pub fn with_only_ctes(&self) -> Self {
+        let mut child = Self::default();
+        for (k, v) in &self.ctes {
+            child.define_cte(k.clone(), v.clone());
+        }
+        child
+    }
+
     pub fn unique_base_table(&self) -> Option<&RelationBinding> {
         if self.relations.len() == 1 {
             Some(&self.relations[0])

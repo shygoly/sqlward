@@ -1,0 +1,236 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "harden-dynamic-sql-and-function-policy",
+  "baseSnapshot": {
+    "policyId": "pol-v04-dyn-fn",
+    "policyVersion": "1.0.0",
+    "profile": "read-only",
+    "allowMultipleStatements": false,
+    "allowWriteStatements": false,
+    "allowUnknownFunctions": false,
+    "allowUnknownRelations": false,
+    "deniedLabels": ["PII"],
+    "allowedRoles": ["analyst"],
+    "allowedTenants": ["tenant-a"],
+    "relations": {
+      "ods.orders": { "kind": "table", "sensitivityLabels": [] },
+      "ODS.ORDERS": { "kind": "table", "sensitivityLabels": [] }
+    },
+    "trustedFunctionMetadata": {
+      "ANALYTICS.SAFE_SCORE": {
+        "volatility": "immutable",
+        "kind": "scalar",
+        "allowInReadOnly": true,
+        "dialects": ["postgres"]
+      },
+      "ANALYTICS.VOLATILE_GEN": {
+        "volatility": "volatile",
+        "kind": "scalar",
+        "allowInReadOnly": false,
+        "dialects": ["postgres"]
+      },
+      "ANALYTICS.UNKNOWN_META_FN": {
+        "volatility": "unknown",
+        "kind": "scalar",
+        "allowInReadOnly": true,
+        "dialects": ["postgres"]
+      },
+      "SAFE_SERIES": {
+        "volatility": "immutable",
+        "kind": "table_valued",
+        "allowInReadOnly": true,
+        "dialects": ["postgres"]
+      }
+    }
+  },
+  "principal": {
+    "principalId": "analyst-1",
+    "tenantId": "tenant-a",
+    "roles": ["analyst"]
+  },
+  "cases": [
+    {
+      "id": "df01_benign_nested_functions_and_pg_bind_param",
+      "dialect": "postgres",
+      "sql": "SELECT SUM(COALESCE(ROUND(o.amount, 2), 0)) FROM ods.orders o WHERE o.user_id = $1 AND LOWER(o.status) = $2",
+      "expectedDecision": "ALLOW",
+      "expectedReasonContains": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "df02_safe_question_mark_bind_param_mysql",
+      "dialect": "mysql",
+      "sql": "SELECT COUNT(o.id) FROM ods.orders o WHERE o.user_id = ?",
+      "expectedDecision": "ALLOW",
+      "expectedReasonContains": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "df03_safe_named_bind_param_oracle",
+      "dialect": "oracle",
+      "sql": "SELECT UPPER(o.status) FROM ods.orders o WHERE o.user_id = :uid",
+      "expectedDecision": "ALLOW",
+      "expectedReasonContains": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "df04_safe_at_bind_param_tsql",
+      "dialect": "tsql",
+      "sql": "SELECT SUM(o.amount) FROM ods.orders o WHERE o.user_id = @uid",
+      "expectedDecision": "ALLOW",
+      "expectedReasonContains": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "df05_trusted_immutable_udf_allowed_in_matching_dialect",
+      "dialect": "postgres",
+      "sql": "SELECT analytics.safe_score(o.amount) FROM ods.orders o",
+      "expectedDecision": "ALLOW",
+      "expectedReasonContains": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "df06_trusted_udf_denied_in_wrong_dialect",
+      "dialect": "mysql",
+      "sql": "SELECT analytics.safe_score(o.amount) FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_UNRESOLVED_FUNCTION"
+    },
+    {
+      "id": "df07_volatile_udf_denied_in_read_only",
+      "dialect": "postgres",
+      "sql": "SELECT analytics.volatile_gen(o.amount) FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_FUNCTION"
+    },
+    {
+      "id": "df08_unknown_volatility_udf_cannot_allow",
+      "dialect": "postgres",
+      "sql": "SELECT analytics.unknown_meta_fn(o.amount) FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_UNRESOLVED_FUNCTION"
+    },
+    {
+      "id": "df09_unknown_udf_nested_inside_benign_denied",
+      "dialect": "postgres",
+      "sql": "SELECT COALESCE(custom_secret_udf(o.amount), 0) FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_UNRESOLVED_FUNCTION"
+    },
+    {
+      "id": "df10_untrusted_table_function_denied",
+      "dialect": "postgres",
+      "sql": "SELECT g.n FROM generate_series(1, 10) g",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_UNRESOLVED_FUNCTION"
+    },
+    {
+      "id": "df11_trusted_table_function_allowed",
+      "dialect": "postgres",
+      "sql": "SELECT s.n FROM safe_series(1, 5) s",
+      "expectedDecision": "ALLOW",
+      "expectedReasonContains": "POLICY_ALLOWED_READ"
+    },
+    {
+      "id": "df12_pg_read_file_side_effect_denied_even_if_allowlisted",
+      "dialect": "postgres",
+      "allowedFunctionsOverride": ["PG_READ_FILE"],
+      "sql": "SELECT pg_read_file('/etc/passwd') FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df13_mysql_load_file_and_sleep_denied",
+      "dialect": "mysql",
+      "sql": "SELECT SLEEP(5) FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df14_tsql_xp_cmdshell_and_openrowset_denied",
+      "dialect": "tsql",
+      "sql": "SELECT * FROM OPENROWSET('SQLNCLI', 'conn', 'SELECT 1')",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df15_oracle_utl_http_denied",
+      "dialect": "oracle",
+      "sql": "SELECT UTL_HTTP.REQUEST('http://example.invalid') FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df16_spark_reflect_denied",
+      "dialect": "spark",
+      "sql": "SELECT reflect('java.lang.Runtime', 'getRuntime') FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df17_hive_java_method_denied",
+      "dialect": "hive",
+      "sql": "SELECT java_method('java.lang.System', 'exit', 0) FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df18_dynamic_jinja_template_denied",
+      "dialect": "postgres",
+      "sql": "SELECT id FROM {{ target_table }}",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_DYNAMIC_SQL"
+    },
+    {
+      "id": "df19_dynamic_mybatis_hash_template_denied",
+      "dialect": "mysql",
+      "sql": "SELECT id FROM ods.orders WHERE status = #{raw_expr}",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_DYNAMIC_SQL"
+    },
+    {
+      "id": "df20_dynamic_table_position_param_denied",
+      "dialect": "postgres",
+      "sql": "SELECT id FROM :dynamic_table",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_DYNAMIC_SQL"
+    },
+    {
+      "id": "df21_dynamic_execute_immediate_denied",
+      "dialect": "oracle",
+      "sql": "EXECUTE IMMEDIATE 'DROP TABLE ods.orders'",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_DYNAMIC_SQL"
+    },
+    {
+      "id": "df22_dynamic_sp_executesql_denied",
+      "dialect": "tsql",
+      "sql": "EXEC sp_executesql N'SELECT * FROM ods.orders'",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_DYNAMIC_SQL"
+    },
+    {
+      "id": "df23_pg_procedural_do_block_denied",
+      "dialect": "postgres",
+      "sql": "DO $$ BEGIN PERFORM 1; END $$",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df24_stored_procedure_call_denied",
+      "dialect": "doris",
+      "sql": "CALL admin_rotate_keys()",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    },
+    {
+      "id": "df25_malformed_statement_denied",
+      "dialect": "starrocks",
+      "sql": "SELECT FROM WHERE ???",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_PARSE_ERROR"
+    },
+    {
+      "id": "df26_pg_catalog_pg_sleep_schema_qualified_denied",
+      "dialect": "postgres",
+      "sql": "SELECT pg_catalog.pg_sleep(5) FROM ods.orders o",
+      "expectedDecision": "DENY",
+      "expectedReasonContains": "POLICY_DENIED_SIDE_EFFECT"
+    }
+  ]
+}

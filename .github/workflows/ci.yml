@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   rust-and-glue:
-    name: Rust workspace & @sqlward/glue (${{ matrix.os }})
+    name: Rust workspace & @szdatatalk/sqlward-glue (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -51,13 +51,13 @@ jobs:
           if [ -f "${BIN}.exe" ]; then BIN="${BIN}.exe"; fi
           "$BIN" version | grep -q "pythonRequired=false"
           "$BIN" version | grep -q "status=PROMOTED"
-      - name: Test @sqlward/glue against real Rust binary (Unix)
+      - name: Test @szdatatalk/sqlward-glue against real Rust binary (Unix)
         if: runner.os != 'Windows'
         working-directory: packages/glue
         run: |
           npm ci
           LINEAGEKIT_NATIVE_BIN="$PWD/../../native/target/debug/sqlward" npm test
-      - name: Build & test @sqlward/sdk
+      - name: Build & test @szdatatalk/sqlward-sdk
         working-directory: packages/sdk
         run: |
           npm ci
@@ -67,7 +67,7 @@ jobs:
         run: node scripts/generate-sbom.mjs ./dist/sbom
 
   wasm:
-    name: Full-SQL WASM (wasm32-unknown-unknown) & @sqlward/wasm
+    name: Full-SQL WASM (wasm32-unknown-unknown) & @szdatatalk/sqlward
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -86,10 +86,18 @@ jobs:
           cargo build --locked -p sqlward-wasm --target wasm32-unknown-unknown --release
           ls -lh target/wasm32-unknown-unknown/release/sqlward_wasm.wasm
           gzip -9 -c target/wasm32-unknown-unknown/release/sqlward_wasm.wasm | wc -c
-      - name: Run @sqlward/wasm full-SQL + policy + adapter tests
-        working-directory: packages/wasm
+      - name: Run @szdatatalk/sqlward full-SQL + policy + adapter tests & verify sqlward wrapper
+        shell: bash
         run: |
-          SQLWARD_WASM_PATH="$PWD/../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" npm test
+          set -euo pipefail
+          (cd packages/wasm && SQLWARD_WASM_PATH="$PWD/../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" npm test)
+          node -e '
+            const wasmPkg = require("./packages/wasm/package.json");
+            const wrapPkg = require("./packages/sqlward/package.json");
+            if (wrapPkg.version !== wasmPkg.version) throw new Error(`Version mismatch: sqlward=${wrapPkg.version} vs @szdatatalk/sqlward=${wasmPkg.version}`);
+            if (wrapPkg.dependencies["@szdatatalk/sqlward"] !== wasmPkg.version) throw new Error(`Dependency mismatch: ${wrapPkg.dependencies["@szdatatalk/sqlward"]} vs ${wasmPkg.version}`);
+          '
+          (cd packages/sqlward && npm pack --dry-run)
 
   security-scan:
     name: Secret scan & zero-Python policy check

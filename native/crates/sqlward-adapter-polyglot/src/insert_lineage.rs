@@ -3,7 +3,10 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 use crate::AdapterError;
-use polyglot_sql::expressions::{Column, CreateTable, CreateView, Insert, Select, TableRef, With};
+use polyglot_sql::expressions::{
+    Column, CreateTable, CreateView, Identifier, Insert, Select, TableRef, With,
+};
+use polyglot_sql::traversal::{find_ancestor, ExpressionWalk};
 use polyglot_sql::Expression;
 use sqlward_binding::{
     display_ident, display_table, fold_ident, graph_ident, normalize_dialect, RelationBinding,
@@ -344,6 +347,7 @@ fn select_into_target(
     opts: AnalyzeOptions<'_>,
 ) -> Result<(Vec<ColumnEdge>, Vec<String>, bool), AdapterError> {
     let mut notes = Vec::new();
+    let query_withs = collect_query_withs(query);
     let selects = collect_selects(query);
     if selects.is_empty() {
         notes.push("missing_select_args".into());
@@ -386,6 +390,15 @@ fn select_into_target(
         if let Some(with) = with_clause {
             register_ctes(with, &mut scope, &mut subcols, dialect, opts, &mut notes);
         }
+        for qwith in &query_withs {
+            register_ctes(qwith, &mut scope, &mut subcols, dialect, opts, &mut notes);
+        }
+        if let Some(sw) = &select.with {
+            let already = query_withs.iter().any(|w| std::ptr::eq(*w, sw));
+            if !already {
+                register_ctes(sw, &mut scope, &mut subcols, dialect, opts, &mut notes);
+            }
+        }
         let mut scope_notes = Vec::new();
         populate_from(
             select,
@@ -419,7 +432,7 @@ fn select_into_target(
             target,
             target_cols,
             dialect,
-            catalog,
+            opts,
             &colliding_lowers,
         )?;
         notes.extend(proj_notes);
@@ -432,7 +445,7 @@ fn select_into_target(
 
         for join in &select.joins {
             if let Some(on) = &join.on {
-                let cols = collect_columns_masked(on, &scope, &subcols, dialect, false);
+                let cols = collect_columns_masked(on, &scope, &subcols, dialect, opts, false);
                 for (src_t, src_c, _, _) in cols {
                     for tgt_c in target_cols {
                         edges.push(indirect_edge(&src_t, &src_c, target, tgt_c, "JOIN"));
@@ -449,6 +462,7 @@ fn select_into_target(
                     target,
                     target_cols,
                     dialect,
+                    opts,
                     &mut edges,
                 );
             }
@@ -457,7 +471,7 @@ fn select_into_target(
         let filter_cols = select
             .where_clause
             .as_ref()
-            .map(|w| collect_columns_masked(&w.this, &scope, &subcols, dialect, false))
+            .map(|w| collect_columns_masked(&w.this, &scope, &subcols, dialect, opts, false))
             .unwrap_or_default();
         for (src_t, src_c, _, _) in filter_cols {
             for tgt_c in target_cols {
@@ -466,7 +480,7 @@ fn select_into_target(
         }
 
         if let Some(having) = &select.having {
-            let cols = collect_columns_masked(&having.this, &scope, &subcols, dialect, false);
+            let cols = collect_columns_masked(&having.this, &scope, &subcols, dialect, opts, false);
             for (src_t, src_c, _, _) in cols {
                 for tgt_c in target_cols {
                     edges.push(indirect_edge(&src_t, &src_c, target, tgt_c, "FILTER"));
@@ -477,7 +491,7 @@ fn select_into_target(
         if let Some(group_by) = &select.group_by {
             for e in &group_by.expressions {
                 for (src_t, src_c, _, _) in
-                    collect_columns_masked(e, &scope, &subcols, dialect, false)
+                    collect_columns_masked(e, &scope, &subcols, dialect, opts, false)
                 {
                     for tgt_c in target_cols {
                         edges.push(indirect_edge(&src_t, &src_c, target, tgt_c, "GROUP_BY"));
@@ -543,9 +557,10 @@ fn table_fqn_as_written(t: &TableRef, default_schema: Option<&str>) -> String {
 fn infer_projection_names(select: &Select, dialect: &str) -> Vec<String> {
     let empty_scope = ScopeEnv::default();
     let empty_sub = SubqueryCols::new();
+    let opts = AnalyzeOptions::default();
     let mut cols = Vec::new();
     for proj in &select.expressions {
-        let (name, _, _) = projection_sources(proj, &empty_scope, &empty_sub, dialect);
+        let (name, _, _) = projection_sources(proj, &empty_scope, &empty_sub, dialect, opts);
         if let Some(n) = name {
             cols.push(n);
         }
@@ -562,8 +577,21 @@ fn register_ctes(
     notes: &mut Vec<String>,
 ) {
     for cte in &with.ctes {
-        // CTE bodies may reference earlier CTEs already present in `scope`/`subcols`.
-        register_subquery_with_parent(&cte.this, &cte.alias, scope, subcols, dialect, opts, notes);
+        // CTE bodies may reference earlier CTEs already present in `scope`/`subcols`,
+        // and recursive CTEs may self-reference their anchor term.
+        register_subquery_with_parent(
+            &cte.this,
+            &cte.alias,
+            &cte.columns,
+            with.recursive,
+            false,
+            false,
+            scope,
+            subcols,
+            dialect,
+            opts,
+            notes,
+        );
     }
 }
 
@@ -598,12 +626,62 @@ fn scope_first_table_hint(
     scope.relations().first().map(|r| r.fqn.clone())
 }
 
+fn collect_query_withs(expr: &Expression) -> Vec<&With> {
+    let mut out = Vec::new();
+    match expr {
+        Expression::Select(s) => {
+            if let Some(w) = &s.with {
+                out.push(w);
+            }
+        }
+        Expression::Union(u) => {
+            if let Some(w) = &u.with {
+                out.push(w);
+            }
+            out.extend(collect_query_withs(&u.left));
+            out.extend(collect_query_withs(&u.right));
+        }
+        Expression::Intersect(i) => {
+            if let Some(w) = &i.with {
+                out.push(w);
+            }
+            out.extend(collect_query_withs(&i.left));
+            out.extend(collect_query_withs(&i.right));
+        }
+        Expression::Except(e) => {
+            if let Some(w) = &e.with {
+                out.push(w);
+            }
+            out.extend(collect_query_withs(&e.left));
+            out.extend(collect_query_withs(&e.right));
+        }
+        Expression::Subquery(s) => {
+            out.extend(collect_query_withs(&s.this));
+        }
+        Expression::Alias(a) => {
+            out.extend(collect_query_withs(&a.this));
+        }
+        _ => {}
+    }
+    out
+}
+
 fn collect_selects(expr: &Expression) -> Vec<&Select> {
     match expr {
         Expression::Select(s) => vec![s.as_ref()],
         Expression::Union(u) => {
             let mut out = collect_selects(&u.left);
             out.extend(collect_selects(&u.right));
+            out
+        }
+        Expression::Intersect(i) => {
+            let mut out = collect_selects(&i.left);
+            out.extend(collect_selects(&i.right));
+            out
+        }
+        Expression::Except(e) => {
+            let mut out = collect_selects(&e.left);
+            out.extend(collect_selects(&e.right));
             out
         }
         Expression::Subquery(s) => collect_selects(&s.this),
@@ -649,29 +727,101 @@ fn register_from_expr(
             }
             Expression::Subquery(s) => {
                 register_subquery_with_parent(
-                    &s.this, &a.alias, scope, subcols, dialect, opts, notes,
+                    &s.this,
+                    &a.alias,
+                    &s.column_aliases,
+                    false,
+                    false,
+                    true,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    notes,
                 );
             }
-            Expression::Select(_) => {
+            Expression::Select(_)
+            | Expression::Union(_)
+            | Expression::Intersect(_)
+            | Expression::Except(_) => {
                 register_subquery_with_parent(
-                    &a.this, &a.alias, scope, subcols, dialect, opts, notes,
+                    &a.this,
+                    &a.alias,
+                    &[],
+                    false,
+                    false,
+                    true,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    notes,
                 );
             }
-            other => {
-                if let Expression::Subquery(s) = other {
-                    register_subquery_with_parent(
-                        &s.this, &a.alias, scope, subcols, dialect, opts, notes,
-                    );
-                } else {
-                    notes.push("unsupported_from_expr".into());
-                }
+            Expression::Lateral(lat) => {
+                let col_ids: Vec<Identifier> = lat
+                    .column_aliases
+                    .iter()
+                    .map(|c| Identifier::new(c.clone()))
+                    .collect();
+                register_subquery_with_parent(
+                    &lat.this, &a.alias, &col_ids, false, true, true, scope, subcols, dialect,
+                    opts, notes,
+                );
             }
+            _ => notes.push("unsupported_from_expr".into()),
         },
         Expression::Subquery(s) => {
             if let Some(alias) = &s.alias {
-                register_subquery_with_parent(&s.this, alias, scope, subcols, dialect, opts, notes);
+                register_subquery_with_parent(
+                    &s.this,
+                    alias,
+                    &s.column_aliases,
+                    false,
+                    false,
+                    true,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    notes,
+                );
             } else {
                 notes.push("subquery_without_alias".into());
+            }
+        }
+        Expression::Lateral(lat) => {
+            let alias_id = lat
+                .alias
+                .as_ref()
+                .map(|a| Identifier {
+                    name: a.clone(),
+                    quoted: lat.alias_quoted,
+                    trailing_comments: vec![],
+                    span: None,
+                })
+                .or_else(|| match lat.this.as_ref() {
+                    Expression::Subquery(sq) => sq.alias.clone(),
+                    Expression::Alias(a) => Some(a.alias.clone()),
+                    _ => None,
+                });
+            let col_ids: Vec<Identifier> = lat
+                .column_aliases
+                .iter()
+                .map(|c| Identifier::new(c.clone()))
+                .collect();
+            if let Some(alias) = alias_id {
+                let inner_expr = match lat.this.as_ref() {
+                    Expression::Subquery(sq) => &sq.this,
+                    Expression::Alias(a) => &a.this,
+                    other => other,
+                };
+                register_subquery_with_parent(
+                    inner_expr, &alias, &col_ids, false, true, true, scope, subcols, dialect, opts,
+                    notes,
+                );
+            } else {
+                notes.push("lateral_without_alias".into());
             }
         }
         Expression::JoinedTable(j) => {
@@ -684,9 +834,41 @@ fn register_from_expr(
     }
 }
 
+fn select_references_unqualified_name(select: &Select, target_alias: &str, dialect: &str) -> bool {
+    let norm = |id: &Identifier| -> String {
+        if normalize_is_postgres(dialect) {
+            fold_ident(&id.name, dialect, id.quoted).unwrap_or_else(|_| id.name.clone())
+        } else {
+            graph_ident(&id.name, dialect, id.quoted)
+                .unwrap_or_else(|_| id.name.to_ascii_lowercase())
+        }
+    };
+    let mut check_expr = |e: &Expression| -> bool {
+        for node in e.dfs() {
+            if let Expression::Table(t) = node {
+                if t.schema.is_none() && t.catalog.is_none() && norm(&t.name) == target_alias {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    if let Some(from) = &select.from {
+        if from.expressions.iter().any(&mut check_expr) {
+            return true;
+        }
+    }
+    select.joins.iter().any(|j| check_expr(&j.this))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn register_subquery_with_parent(
     inner: &Expression,
-    alias_id: &polyglot_sql::expressions::Identifier,
+    alias_id: &Identifier,
+    col_aliases: &[Identifier],
+    is_recursive: bool,
+    inherit_from_scope: bool,
+    push_as_relation: bool,
     parent_scope: &mut ScopeEnv,
     parent_subcols: &mut SubqueryCols,
     dialect: &str,
@@ -700,58 +882,152 @@ fn register_subquery_with_parent(
         graph_ident(&alias_id.name, dialect, alias_id.quoted)
             .unwrap_or_else(|_| alias_id.name.to_ascii_lowercase())
     };
+    let inner_withs = collect_query_withs(inner);
     let selects = collect_selects(inner);
     let mut out_names: Vec<String> = Vec::new();
-    if let Some(sel) = selects.first() {
-        // Isolated body scope: prior CTEs only (via define_cte copy), not base tables
-        // from earlier CTE bodies — those would break unique_base_table on outer SELECT.
-        let mut body_scope = ScopeEnv::default();
-        let mut body_sub = parent_subcols.clone();
-        for rel in parent_scope.relations() {
-            // Only re-bind prior CTE aliases (fqn == alias, no schema qualifier).
-            if !rel.fqn.contains('.') {
-                body_scope.define_cte(rel.fqn.clone(), rel.clone());
-            }
+    let mut col_sources: Vec<Vec<(String, String, bool, bool)>> = Vec::new();
+
+    if !selects.is_empty() {
+        // Base scope for CTE/derived body: prior CTEs (plus outer FROM relations when LATERAL).
+        let mut shared_cte_scope = if inherit_from_scope {
+            parent_scope.clone()
+        } else {
+            parent_scope.with_only_ctes()
+        };
+        let mut shared_sub = parent_subcols.clone();
+        for w in &inner_withs {
+            register_ctes(
+                w,
+                &mut shared_cte_scope,
+                &mut shared_sub,
+                dialect,
+                opts,
+                notes,
+            );
         }
-        // Also copy any CTE that was define_cte'd but may not be in relations.
-        // resolve via known keys in parent_subcols prefixes.
-        let cte_aliases: Vec<String> = parent_subcols
-            .keys()
-            .filter_map(|k| k.split_once('.').map(|(a, _)| a.to_string()))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+
+        // Order branches: anchor (non-self-referencing) branches first when recursive.
+        let mut ordered_selects: Vec<&Select> = Vec::with_capacity(selects.len());
+        if is_recursive && selects.len() > 1 {
+            for s in &selects {
+                if !select_references_unqualified_name(s, &alias, dialect) {
+                    ordered_selects.push(*s);
+                }
+            }
+            for s in &selects {
+                if select_references_unqualified_name(s, &alias, dialect) {
+                    ordered_selects.push(*s);
+                }
+            }
+        } else {
+            ordered_selects.extend(selects.iter().copied());
+        }
+
+        let explicit_col_names: Vec<String> = col_aliases
+            .iter()
+            .filter_map(|c| {
+                if normalize_is_postgres(dialect) {
+                    fold_ident(&c.name, dialect, c.quoted).ok()
+                } else {
+                    graph_ident(&c.name, dialect, c.quoted).ok()
+                }
+            })
             .collect();
-        for a in cte_aliases {
-            if let Some(rel) = parent_scope.resolve_table(&a) {
-                body_scope.define_cte(a, rel.clone());
+
+        for (branch_idx, sel) in ordered_selects.iter().enumerate() {
+            let mut body_scope = shared_cte_scope.clone();
+            let mut body_sub = shared_sub.clone();
+
+            // If this is a recursive branch and anchor columns are already known,
+            // bind `alias` to the anchor's resolved base sources so self-references
+            // resolve cleanly without fabricating a physical table named `alias`.
+            if is_recursive && branch_idx > 0 && !out_names.is_empty() {
+                for (i, col_name) in out_names.iter().enumerate() {
+                    if let Some(srcs) = col_sources.get(i) {
+                        body_sub.insert(format!("{alias}.{col_name}"), srcs.clone());
+                    }
+                }
+                body_scope.define_cte(
+                    alias.clone(),
+                    RelationBinding {
+                        fqn: alias.clone(),
+                        raw_fqn: Some(alias.clone()),
+                        as_written: None,
+                        alias: Some(alias.clone()),
+                        columns: Some(out_names.clone()),
+                        complete: true,
+                    },
+                );
+            }
+
+            if let Some(sw) = &sel.with {
+                let already = inner_withs.iter().any(|w| std::ptr::eq(*w, sw));
+                if !already {
+                    register_ctes(sw, &mut body_scope, &mut body_sub, dialect, opts, notes);
+                }
+            }
+            populate_from(sel, &mut body_scope, &mut body_sub, dialect, opts, notes);
+
+            let mut branch_cols: Vec<(Option<String>, Vec<(String, String, bool, bool)>)> =
+                Vec::new();
+            for proj in &sel.expressions {
+                if is_star(proj) {
+                    let expanded =
+                        expand_star(proj, &body_scope, &body_sub, dialect, opts.catalog, notes);
+                    for (cname, srcs) in expanded {
+                        branch_cols.push((Some(cname), srcs));
+                    }
+                } else {
+                    let (out_name, sources, transform) =
+                        projection_sources(proj, &body_scope, &body_sub, dialect, opts);
+                    let expanded: Vec<(String, String, bool, bool)> = sources
+                        .into_iter()
+                        .flat_map(|(t, c, m, x)| {
+                            let key = format!("{t}.{c}");
+                            if let Some(mapped) =
+                                body_sub.get(&key).or_else(|| parent_subcols.get(&key))
+                            {
+                                mapped
+                                    .iter()
+                                    .map(|(bt, bc, bm, bx)| {
+                                        (bt.clone(), bc.clone(), *bm || m, *bx || x || transform)
+                                    })
+                                    .collect::<Vec<_>>()
+                            } else {
+                                vec![(t, c, m, x || transform)]
+                            }
+                        })
+                        .filter(|(t, _, _, _)| !(is_recursive && t == &alias))
+                        .collect();
+                    branch_cols.push((out_name, expanded));
+                }
+            }
+
+            if out_names.is_empty() {
+                for (idx, (inferred, srcs)) in branch_cols.into_iter().enumerate() {
+                    let cname = explicit_col_names
+                        .get(idx)
+                        .cloned()
+                        .or(inferred)
+                        .unwrap_or_else(|| format!("col_{idx}"));
+                    out_names.push(cname);
+                    col_sources.push(srcs);
+                }
+            } else {
+                for (idx, (_inferred, srcs)) in branch_cols.into_iter().enumerate() {
+                    if let Some(slot) = col_sources.get_mut(idx) {
+                        for item in srcs {
+                            if !slot.contains(&item) {
+                                slot.push(item);
+                            }
+                        }
+                    }
+                }
             }
         }
-        populate_from(sel, &mut body_scope, &mut body_sub, dialect, opts, notes);
-        for proj in &sel.expressions {
-            let (out_name, sources, transform) =
-                projection_sources(proj, &body_scope, &body_sub, dialect);
-            if let Some(name) = out_name {
-                let expanded: Vec<(String, String, bool, bool)> = sources
-                    .into_iter()
-                    .flat_map(|(t, c, m, x)| {
-                        let key = format!("{t}.{c}");
-                        if let Some(mapped) =
-                            body_sub.get(&key).or_else(|| parent_subcols.get(&key))
-                        {
-                            mapped
-                                .iter()
-                                .map(|(bt, bc, bm, bx)| {
-                                    (bt.clone(), bc.clone(), *bm || m, *bx || x || transform)
-                                })
-                                .collect::<Vec<_>>()
-                        } else {
-                            vec![(t, c, m, x || transform)]
-                        }
-                    })
-                    .collect();
-                out_names.push(name.clone());
-                parent_subcols.insert(format!("{alias}.{name}"), expanded);
-            }
+
+        for (cname, srcs) in out_names.iter().zip(col_sources) {
+            parent_subcols.insert(format!("{alias}.{cname}"), srcs);
         }
     }
     let rel = RelationBinding {
@@ -762,7 +1038,11 @@ fn register_subquery_with_parent(
         columns: Some(out_names),
         complete: true,
     };
-    parent_scope.define_cte(alias, rel);
+    if push_as_relation {
+        parent_scope.push_relation(rel);
+    } else {
+        parent_scope.define_cte(alias, rel);
+    }
 }
 
 fn push_table(
@@ -785,7 +1065,16 @@ fn push_table(
         if let Some(cte) = scope.resolve_table(&bare) {
             if cte.fqn == bare || cte.alias.as_deref() == Some(bare.as_str()) {
                 let mut rel = cte.clone();
-                if let Some(a) = alias_override {
+                let effective_alias = alias_override.or_else(|| {
+                    t.alias.as_ref().and_then(|a| {
+                        if normalize_is_postgres(dialect) {
+                            fold_ident(&a.name, dialect, a.quoted).ok()
+                        } else {
+                            graph_ident(&a.name, dialect, a.quoted).ok()
+                        }
+                    })
+                });
+                if let Some(a) = effective_alias {
                     rel.alias = Some(a);
                 }
                 scope.push_relation(rel);
@@ -1019,13 +1308,14 @@ fn collect_join_edges(
     target: &str,
     target_cols: &[String],
     dialect: &str,
+    opts: AnalyzeOptions<'_>,
     edges: &mut Vec<ColumnEdge>,
 ) {
     if let Expression::JoinedTable(j) = expr {
         for join in &j.joins {
             if let Some(on) = &join.on {
                 for (src_t, src_c, _, _) in
-                    collect_columns_masked(on, scope, subcols, dialect, false)
+                    collect_columns_masked(on, scope, subcols, dialect, opts, false)
                 {
                     for tgt_c in target_cols {
                         edges.push(indirect_edge(&src_t, &src_c, target, tgt_c, "JOIN"));
@@ -1044,7 +1334,7 @@ fn projection_edges(
     target: &str,
     target_cols: &[String],
     dialect: &str,
-    catalog: Option<&CatalogMap>,
+    opts: AnalyzeOptions<'_>,
     colliding_lowers: &BTreeSet<String>,
 ) -> Result<(Vec<ColumnEdge>, Vec<String>, bool), AdapterError> {
     let mut edges = Vec::new();
@@ -1056,16 +1346,18 @@ fn projection_edges(
     let mut logical_idx = 0usize;
     for proj in &select.expressions {
         if is_star(proj) {
-            let star_cols = expand_star(proj, scope, dialect, catalog, &mut notes);
+            let star_cols = expand_star(proj, scope, subcols, dialect, opts.catalog, &mut notes);
             if star_cols.is_empty() {
                 return Ok((vec![], notes, false));
             }
-            for (t, c) in star_cols {
-                expanded.push((logical_idx, vec![(t, c, false, false)], false));
+            for (_cname, srcs) in star_cols {
+                let any_xform = srcs.iter().any(|(_, _, m, x)| *m || *x);
+                expanded.push((logical_idx, srcs, any_xform));
                 logical_idx += 1;
             }
         } else {
-            let (_out, sources, transform) = projection_sources(proj, scope, subcols, dialect);
+            let (_out, sources, transform) =
+                projection_sources(proj, scope, subcols, dialect, opts);
             expanded.push((logical_idx, sources, transform));
             logical_idx += 1;
         }
@@ -1111,20 +1403,26 @@ fn projection_edges(
     Ok((edges, notes, unresolved))
 }
 
+#[allow(clippy::type_complexity)]
 fn expand_star(
     proj: &Expression,
     scope: &ScopeEnv,
+    subcols: &SubqueryCols,
     dialect: &str,
     catalog: Option<&CatalogMap>,
     notes: &mut Vec<String>,
-) -> Vec<(String, String)> {
+) -> Vec<(String, Vec<(String, String, bool, bool)>)> {
     let table_qual = match proj {
         Expression::Star(s) => s.table.as_ref().map(|t| (t.name.clone(), t.quoted)),
         _ => None,
     };
     let rel = if let Some((q, quoted)) = table_qual {
-        let key = graph_ident(&q, dialect, quoted).unwrap_or(q.to_ascii_lowercase());
-        scope.resolve_table(&key)
+        let key = if normalize_is_postgres(dialect) {
+            fold_ident(&q, dialect, quoted).unwrap_or_else(|_| q.to_ascii_lowercase())
+        } else {
+            graph_ident(&q, dialect, quoted).unwrap_or_else(|_| q.to_ascii_lowercase())
+        };
+        scope.resolve_from_alias(&key)
     } else {
         scope.unique_base_table()
     };
@@ -1132,14 +1430,25 @@ fn expand_star(
         notes.push("star_without_unique_table".into());
         return vec![];
     };
-    if let Some(cols) = &rel.columns {
-        return cols.iter().map(|c| (rel.fqn.clone(), c.clone())).collect();
-    }
-    if let Some(cols) = catalog.and_then(|c| lookup_catalog(c, &rel.fqn, dialect)) {
-        return cols.into_iter().map(|c| (rel.fqn.clone(), c)).collect();
-    }
-    notes.push("star_without_catalog".into());
-    vec![]
+    let cols = if let Some(cols) = &rel.columns {
+        cols.clone()
+    } else if let Some(cols) = catalog.and_then(|c| lookup_catalog(c, &rel.fqn, dialect)) {
+        cols
+    } else {
+        notes.push("star_without_catalog".into());
+        return vec![];
+    };
+    let sub_prefix = rel.alias.as_deref().unwrap_or(&rel.fqn);
+    cols.into_iter()
+        .map(|c| {
+            let mapped = subcols
+                .get(&format!("{sub_prefix}.{c}"))
+                .or_else(|| subcols.get(&format!("{}.{c}", rel.fqn)))
+                .cloned()
+                .unwrap_or_else(|| vec![(rel.fqn.clone(), c.clone(), false, false)]);
+            (c, mapped)
+        })
+        .collect()
 }
 
 fn is_star(expr: &Expression) -> bool {
@@ -1152,11 +1461,13 @@ fn projection_sources(
     scope: &ScopeEnv,
     subcols: &SubqueryCols,
     dialect: &str,
+    opts: AnalyzeOptions<'_>,
 ) -> (Option<String>, Vec<(String, String, bool, bool)>, bool) {
     match expr {
         Expression::Alias(a) => {
             let name = graph_ident(&a.alias.name, dialect, a.alias.quoted).ok();
-            let (_, sources, transform) = projection_sources(&a.this, scope, subcols, dialect);
+            let (_, sources, transform) =
+                projection_sources(&a.this, scope, subcols, dialect, opts);
             // Per-source masking already attached; transform if not pure column.
             let transform = transform || !matches!(a.this, Expression::Column(_));
             (name, sources, transform)
@@ -1167,11 +1478,91 @@ fn projection_sources(
             let transform = sources.iter().any(|(_, _, _, x)| *x);
             (name, sources, transform)
         }
+        Expression::Dot(_) => {
+            if let Some(parts) = flatten_dot_ident_chain(expr) {
+                let col_id = parts[parts.len() - 1];
+                let sources = resolve_dot_column(&parts, scope, subcols, dialect, false);
+                let name = graph_ident(&col_id.name, dialect, col_id.quoted).ok();
+                let transform = sources.iter().any(|(_, _, _, x)| *x);
+                return (name, sources, transform);
+            }
+            let sources = collect_columns_masked(expr, scope, subcols, dialect, opts, false);
+            (None, sources, true)
+        }
         other => {
-            let sources = collect_columns_masked(other, scope, subcols, dialect, false);
+            let sources = collect_columns_masked(other, scope, subcols, dialect, opts, false);
             (None, sources, true)
         }
     }
+}
+
+fn flatten_dot_ident_chain(expr: &Expression) -> Option<Vec<&Identifier>> {
+    match expr {
+        Expression::Dot(d) => {
+            let mut parts = flatten_dot_ident_chain(&d.this)?;
+            parts.push(&d.field);
+            Some(parts)
+        }
+        Expression::Column(c) => {
+            let mut parts = Vec::new();
+            if let Some(t) = &c.table {
+                parts.push(t);
+            }
+            parts.push(&c.name);
+            Some(parts)
+        }
+        Expression::Identifier(id) => Some(vec![id]),
+        _ => None,
+    }
+}
+
+fn resolve_dot_column(
+    parts: &[&Identifier],
+    scope: &ScopeEnv,
+    subcols: &SubqueryCols,
+    dialect: &str,
+    masking: bool,
+) -> Vec<(String, String, bool, bool)> {
+    if parts.len() < 2 {
+        return vec![];
+    }
+    let col_id = parts[parts.len() - 1];
+    let col_name = if normalize_is_oracle(dialect) && !col_id.quoted {
+        fold_ident(&col_id.name, dialect, false)
+            .unwrap_or_else(|_| col_id.name.to_ascii_uppercase())
+    } else if normalize_is_postgres(dialect) {
+        fold_ident(&col_id.name, dialect, col_id.quoted).unwrap_or_else(|_| col_id.name.clone())
+    } else {
+        graph_ident(&col_id.name, dialect, col_id.quoted)
+            .unwrap_or_else(|_| col_id.name.to_ascii_lowercase())
+    };
+    let table_fqn = parts[..parts.len() - 1]
+        .iter()
+        .map(|p| {
+            if normalize_is_oracle(dialect) && !p.quoted {
+                fold_ident(&p.name, dialect, false).unwrap_or_else(|_| p.name.to_ascii_uppercase())
+            } else if normalize_is_postgres(dialect) {
+                fold_ident(&p.name, dialect, p.quoted).unwrap_or_else(|_| p.name.clone())
+            } else {
+                graph_ident(&p.name, dialect, p.quoted)
+                    .unwrap_or_else(|_| p.name.to_ascii_lowercase())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    if let Some(rel) = scope.resolve_from_alias(&table_fqn) {
+        if let Some(sources) = subcols
+            .get(&format!("{table_fqn}.{col_name}"))
+            .or_else(|| subcols.get(&format!("{}.{col_name}", rel.fqn)))
+        {
+            return sources
+                .iter()
+                .map(|(t, c, m, x)| (t.clone(), c.clone(), *m || masking, *x))
+                .collect();
+        }
+        return vec![(rel.fqn.clone(), col_name, masking, false)];
+    }
+    vec![(table_fqn, col_name, masking, false)]
 }
 
 fn resolve_column(
@@ -1197,22 +1588,21 @@ fn resolve_column(
             .unwrap_or_else(|_| table.name.to_ascii_lowercase());
         let key = if normalize_is_postgres(dialect) {
             fold_ident(&table.name, dialect, table.quoted).unwrap_or(key)
+        } else if normalize_is_oracle(dialect) && !table.quoted {
+            fold_ident(&table.name, dialect, false).unwrap_or(key)
         } else {
             key
         };
-        // Subquery column expansion: alias.col
-        if let Some(sources) = subcols.get(&format!("{key}.{col_name}")) {
-            return sources
-                .iter()
-                .map(|(t, c, m, x)| (t.clone(), c.clone(), *m || masking, *x))
-                .collect();
-        }
-        if let Some(rel) = scope.resolve_table(&key) {
-            // If this alias is a subquery relation, try map
-            if let Some(sources) = subcols.get(&format!(
-                "{}.{col_name}",
-                rel.alias.as_ref().unwrap_or(&rel.fqn)
-            )) {
+        if let Some(rel) = scope.resolve_from_alias(&key) {
+            if let Some(sources) = subcols
+                .get(&format!("{key}.{col_name}"))
+                .or_else(|| {
+                    rel.alias
+                        .as_ref()
+                        .and_then(|a| subcols.get(&format!("{a}.{col_name}")))
+                })
+                .or_else(|| subcols.get(&format!("{}.{col_name}", rel.fqn)))
+            {
                 return sources
                     .iter()
                     .map(|(t, c, m, x)| (t.clone(), c.clone(), *m || masking, *x))
@@ -1220,9 +1610,16 @@ fn resolve_column(
             }
             return vec![(rel.fqn.clone(), col_name, masking, false)];
         }
+        // Fallback: direct subquery/CTE alias lookup
+        if let Some(sources) = subcols.get(&format!("{key}.{col_name}")) {
+            return sources
+                .iter()
+                .map(|(t, c, m, x)| (t.clone(), c.clone(), *m || masking, *x))
+                .collect();
+        }
         return vec![(key, col_name, masking, false)];
     }
-    if let Some(rel) = scope.unique_base_table() {
+    if let Some(rel) = scope.resolve_unqualified_column(&col_name) {
         if let Some(alias) = &rel.alias {
             if let Some(sources) = subcols.get(&format!("{alias}.{col_name}")) {
                 return sources
@@ -1248,21 +1645,155 @@ fn collect_columns_masked(
     scope: &ScopeEnv,
     subcols: &SubqueryCols,
     dialect: &str,
+    opts: AnalyzeOptions<'_>,
     under_mask: bool,
 ) -> Vec<(String, String, bool, bool)> {
     let mut out = Vec::new();
-    walk_columns(expr, scope, subcols, dialect, under_mask, &mut out, 0);
+    walk_columns(expr, scope, subcols, dialect, opts, under_mask, &mut out, 0);
     let mut seen = BTreeSet::new();
     out.into_iter()
         .filter(|x| seen.insert((x.0.clone(), x.1.clone(), x.2, x.3)))
         .collect()
 }
 
+fn walk_correlated_query(
+    query: &Expression,
+    outer_scope: &ScopeEnv,
+    outer_subcols: &SubqueryCols,
+    dialect: &str,
+    opts: AnalyzeOptions<'_>,
+    under_mask: bool,
+    out: &mut Vec<(String, String, bool, bool)>,
+    depth: usize,
+) {
+    if depth > 256 {
+        return;
+    }
+    let inner_withs = collect_query_withs(query);
+    let selects = collect_selects(query);
+    let mut dummy_notes = Vec::new();
+    for sel in selects {
+        let mut child_scope = outer_scope.clone();
+        let mut child_sub = outer_subcols.clone();
+        for w in &inner_withs {
+            register_ctes(
+                w,
+                &mut child_scope,
+                &mut child_sub,
+                dialect,
+                opts,
+                &mut dummy_notes,
+            );
+        }
+        if let Some(sw) = &sel.with {
+            let already = inner_withs.iter().any(|w| std::ptr::eq(*w, sw));
+            if !already {
+                register_ctes(
+                    sw,
+                    &mut child_scope,
+                    &mut child_sub,
+                    dialect,
+                    opts,
+                    &mut dummy_notes,
+                );
+            }
+        }
+        populate_from(
+            sel,
+            &mut child_scope,
+            &mut child_sub,
+            dialect,
+            opts,
+            &mut dummy_notes,
+        );
+        for proj in &sel.expressions {
+            walk_columns(
+                proj,
+                &child_scope,
+                &child_sub,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        if let Some(w) = &sel.where_clause {
+            walk_columns(
+                &w.this,
+                &child_scope,
+                &child_sub,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        for join in &sel.joins {
+            if let Some(on) = &join.on {
+                walk_columns(
+                    on,
+                    &child_scope,
+                    &child_sub,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+        if let Some(h) = &sel.having {
+            walk_columns(
+                &h.this,
+                &child_scope,
+                &child_sub,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        if let Some(gb) = &sel.group_by {
+            for e in &gb.expressions {
+                walk_columns(
+                    e,
+                    &child_scope,
+                    &child_sub,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+        if let Some(ob) = &sel.order_by {
+            for o in &ob.expressions {
+                walk_columns(
+                    &o.this,
+                    &child_scope,
+                    &child_sub,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn walk_columns(
     expr: &Expression,
     scope: &ScopeEnv,
     subcols: &SubqueryCols,
     dialect: &str,
+    opts: AnalyzeOptions<'_>,
     under_mask: bool,
     out: &mut Vec<(String, String, bool, bool)>,
     depth: usize,
@@ -1275,22 +1806,79 @@ fn walk_columns(
         Expression::Column(c) => {
             out.extend(resolve_column(c, scope, subcols, dialect, mask_here));
         }
-        Expression::Alias(a) => {
-            walk_columns(&a.this, scope, subcols, dialect, mask_here, out, depth + 1)
+        Expression::Dot(d) => {
+            if let Some(parts) = flatten_dot_ident_chain(expr) {
+                out.extend(resolve_dot_column(
+                    &parts, scope, subcols, dialect, mask_here,
+                ));
+            } else {
+                walk_columns(
+                    &d.this,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    mask_here,
+                    out,
+                    depth + 1,
+                );
+            }
         }
+        Expression::Alias(a) => walk_columns(
+            &a.this,
+            scope,
+            subcols,
+            dialect,
+            opts,
+            mask_here,
+            out,
+            depth + 1,
+        ),
         Expression::Coalesce(f) => {
             for e in &f.expressions {
-                walk_columns(e, scope, subcols, dialect, mask_here, out, depth + 1);
+                walk_columns(e, scope, subcols, dialect, opts, mask_here, out, depth + 1);
             }
         }
         Expression::Concat(b) => {
             // Binary concat: each side keeps its own masking status.
-            walk_columns(&b.left, scope, subcols, dialect, under_mask, out, depth + 1);
+            walk_columns(
+                &b.left,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
             walk_columns(
                 &b.right,
                 scope,
                 subcols,
                 dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        Expression::DPipe(d) => {
+            walk_columns(
+                &d.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+            walk_columns(
+                &d.expression,
+                scope,
+                subcols,
+                dialect,
+                opts,
                 under_mask,
                 out,
                 depth + 1,
@@ -1300,24 +1888,287 @@ fn walk_columns(
         | Expression::Avg(f)
         | Expression::Min(f)
         | Expression::Max(f)
-        | Expression::ArrayAgg(f) => {
-            walk_columns(&f.this, scope, subcols, dialect, mask_here, out, depth + 1)
-        }
+        | Expression::ArrayAgg(f) => walk_columns(
+            &f.this,
+            scope,
+            subcols,
+            dialect,
+            opts,
+            mask_here,
+            out,
+            depth + 1,
+        ),
         Expression::Count(f) => {
             if let Some(this) = &f.this {
-                walk_columns(this, scope, subcols, dialect, mask_here, out, depth + 1);
+                walk_columns(
+                    this,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    mask_here,
+                    out,
+                    depth + 1,
+                );
             }
         }
         Expression::Function(f) => {
             let child_mask = mask_here || is_mask_name(&f.name);
             for e in &f.args {
-                walk_columns(e, scope, subcols, dialect, child_mask, out, depth + 1);
+                walk_columns(e, scope, subcols, dialect, opts, child_mask, out, depth + 1);
             }
         }
         Expression::Anonymous(f) => {
             let child_mask = mask_here || anonymous_is_mask(f);
             for e in &f.expressions {
-                walk_columns(e, scope, subcols, dialect, child_mask, out, depth + 1);
+                walk_columns(e, scope, subcols, dialect, opts, child_mask, out, depth + 1);
+            }
+        }
+        Expression::Case(c) => {
+            if let Some(op) = &c.operand {
+                walk_columns(
+                    op,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+            for (cond, res) in &c.whens {
+                walk_columns(
+                    cond,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+                walk_columns(
+                    res,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+            if let Some(el) = &c.else_ {
+                walk_columns(
+                    el,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+        Expression::Cast(c) | Expression::TryCast(c) | Expression::SafeCast(c) => {
+            walk_columns(
+                &c.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                mask_here,
+                out,
+                depth + 1,
+            );
+            if let Some(def) = &c.default {
+                walk_columns(
+                    def,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+        Expression::WindowFunction(wf) => {
+            walk_columns(
+                &wf.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                mask_here,
+                out,
+                depth + 1,
+            );
+            for p in &wf.over.partition_by {
+                walk_columns(p, scope, subcols, dialect, opts, under_mask, out, depth + 1);
+            }
+            for o in &wf.over.order_by {
+                walk_columns(
+                    &o.this,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+        Expression::Window(ws) => {
+            for p in &ws.partition_by {
+                walk_columns(p, scope, subcols, dialect, opts, under_mask, out, depth + 1);
+            }
+            for o in &ws.order_by {
+                walk_columns(
+                    &o.this,
+                    scope,
+                    subcols,
+                    dialect,
+                    opts,
+                    under_mask,
+                    out,
+                    depth + 1,
+                );
+            }
+        }
+        Expression::Ordered(o) => {
+            walk_columns(
+                &o.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        Expression::In(in_expr) => {
+            walk_columns(
+                &in_expr.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+            for e in &in_expr.expressions {
+                walk_columns(e, scope, subcols, dialect, opts, under_mask, out, depth + 1);
+            }
+            if let Some(q) = &in_expr.query {
+                walk_correlated_query(q, scope, subcols, dialect, opts, under_mask, out, depth + 1);
+            }
+            if let Some(u) = &in_expr.unnest {
+                walk_columns(u, scope, subcols, dialect, opts, under_mask, out, depth + 1);
+            }
+        }
+        Expression::Between(b) => {
+            walk_columns(
+                &b.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+            walk_columns(
+                &b.low,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+            walk_columns(
+                &b.high,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        Expression::Exists(ex) => {
+            walk_correlated_query(
+                &ex.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        Expression::Subquery(sq) => {
+            walk_correlated_query(
+                &sq.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        Expression::Select(_)
+        | Expression::Union(_)
+        | Expression::Intersect(_)
+        | Expression::Except(_) => {
+            walk_correlated_query(
+                expr,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        Expression::Filter(f) => {
+            walk_columns(
+                &f.this,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                mask_here,
+                out,
+                depth + 1,
+            );
+            walk_columns(
+                &f.expression,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
+        }
+        Expression::Tuple(t) => {
+            for e in &t.expressions {
+                walk_columns(e, scope, subcols, dialect, opts, under_mask, out, depth + 1);
             }
         }
         Expression::Eq(b)
@@ -1333,40 +2184,131 @@ fn walk_columns(
         | Expression::Mul(b)
         | Expression::Div(b)
         | Expression::Mod(b) => {
-            walk_columns(&b.left, scope, subcols, dialect, under_mask, out, depth + 1);
+            walk_columns(
+                &b.left,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
             walk_columns(
                 &b.right,
                 scope,
                 subcols,
                 dialect,
+                opts,
                 under_mask,
                 out,
                 depth + 1,
             );
         }
         Expression::Like(b) | Expression::ILike(b) => {
-            walk_columns(&b.left, scope, subcols, dialect, under_mask, out, depth + 1);
+            walk_columns(
+                &b.left,
+                scope,
+                subcols,
+                dialect,
+                opts,
+                under_mask,
+                out,
+                depth + 1,
+            );
             walk_columns(
                 &b.right,
                 scope,
                 subcols,
                 dialect,
+                opts,
                 under_mask,
                 out,
                 depth + 1,
             );
         }
-        Expression::Not(u) | Expression::Neg(u) | Expression::BitwiseNot(u) => {
-            walk_columns(&u.this, scope, subcols, dialect, under_mask, out, depth + 1)
-        }
-        Expression::Paren(p) => {
-            walk_columns(&p.this, scope, subcols, dialect, under_mask, out, depth + 1)
-        }
-        Expression::IsNull(n) => {
-            walk_columns(&n.this, scope, subcols, dialect, under_mask, out, depth + 1)
-        }
+        Expression::Not(u) | Expression::Neg(u) | Expression::BitwiseNot(u) => walk_columns(
+            &u.this,
+            scope,
+            subcols,
+            dialect,
+            opts,
+            under_mask,
+            out,
+            depth + 1,
+        ),
+        Expression::Paren(p) => walk_columns(
+            &p.this,
+            scope,
+            subcols,
+            dialect,
+            opts,
+            under_mask,
+            out,
+            depth + 1,
+        ),
+        Expression::IsNull(n) => walk_columns(
+            &n.this,
+            scope,
+            subcols,
+            dialect,
+            opts,
+            under_mask,
+            out,
+            depth + 1,
+        ),
         Expression::Literal(_) | Expression::Null(_) | Expression::Boolean(_) => {}
-        _ => {}
+        other => {
+            // Generic AST-complete fallback so scalar functions (UPPER, LOWER, TRIM,
+            // SUBSTRING, EXTRACT, NULLIF, ROUND, JSON_EXTRACT, etc.) never silently drop
+            // column references while nested subqueries keep their own scope.
+            for node in other.dfs().skip(1) {
+                let inside_inner_query = find_ancestor(other, node, |a| {
+                    !std::ptr::eq(a, other)
+                        && matches!(
+                            a,
+                            Expression::Select(_)
+                                | Expression::Subquery(_)
+                                | Expression::Union(_)
+                                | Expression::Intersect(_)
+                                | Expression::Except(_)
+                        )
+                })
+                .is_some();
+                if inside_inner_query {
+                    continue;
+                }
+                match node {
+                    Expression::Select(_)
+                    | Expression::Subquery(_)
+                    | Expression::Union(_)
+                    | Expression::Intersect(_)
+                    | Expression::Except(_) => {
+                        walk_correlated_query(
+                            node,
+                            scope,
+                            subcols,
+                            dialect,
+                            opts,
+                            mask_here,
+                            out,
+                            depth + 1,
+                        );
+                    }
+                    Expression::Column(c) => {
+                        let ancestor_masked = find_ancestor(other, node, is_masking_node).is_some();
+                        out.extend(resolve_column(
+                            c,
+                            scope,
+                            subcols,
+                            dialect,
+                            mask_here || ancestor_masked,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 }
 

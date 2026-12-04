@@ -96,13 +96,15 @@ jobs:
       - name: Build sqlward_wasm.wasm (release)
         working-directory: native
         run: cargo build --locked -p sqlward-wasm --target wasm32-unknown-unknown --release
-      - name: Test and pack @sqlward/wasm & @sqlward/sdk
+      - name: Test and pack npm tarballs & CycloneDX SBOM
         run: |
           set -euo pipefail
           mkdir -p dist
           cp native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm dist/sqlward_wasm.wasm
           gzip -9 -k dist/sqlward_wasm.wasm
-          (cd packages/wasm && SQLWARD_WASM_PATH="$PWD/../../dist/sqlward_wasm.wasm" npm test && npm pack --pack-destination "$PWD/../../dist")
+          (cd packages/wasm && npm run stage-wasm && SQLWARD_WASM_PATH="$PWD/wasm/sqlward_wasm.wasm" npm test && npm pack --pack-destination "$PWD/../../dist")
+          (cd packages/sqlward && npm pack --pack-destination "$PWD/../../dist")
+          (cd packages/glue && npm ci && npm test && npm pack --pack-destination "$PWD/../../dist")
           (cd packages/sdk && npm ci && npm run build && npm test && npm pack --pack-destination "$PWD/../../dist")
           node scripts/generate-sbom.mjs dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -136,11 +138,14 @@ jobs:
           fi
 
   publish-npm:
-    name: Publish @sqlward/wasm & @sqlward/sdk to npm (when NPM_TOKEN set)
+    name: Publish unpublished npm packages on release tag (OIDC or NPM_TOKEN)
     needs: [build-wasm-and-packages]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     environment: npm
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -148,15 +153,18 @@ jobs:
           path: dist
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
-      - name: Publish npm packages if NPM_TOKEN is configured
+      - name: Publish npm tarballs if not already published
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "NPM_TOKEN not configured in npm environment; skipping npm publish."
-            exit 0
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ] && [ -f "${NPM_CONFIG_USERCONFIG:-}" ]; then
+            grep -v '_authToken' "${NPM_CONFIG_USERCONFIG}" > "${NPM_CONFIG_USERCONFIG}.tmp" || true
+            mv "${NPM_CONFIG_USERCONFIG}.tmp" "${NPM_CONFIG_USERCONFIG}"
           fi
-          npm publish dist/sqlward-wasm-*.tgz --access public
-          npm publish dist/sqlward-sdk-*.tgz --access public
+          for tgz in dist/szdatatalk-sqlward-[0-9]*.tgz dist/sqlward-[0-9]*.tgz dist/szdatatalk-sqlward-glue-*.tgz dist/szdatatalk-sqlward-sdk-*.tgz; do
+            [ -f "$tgz" ] || continue
+            npm publish "$tgz" --access public --provenance --registry=https://registry.npmjs.org || echo "Skipped or already published: $tgz"
+          done

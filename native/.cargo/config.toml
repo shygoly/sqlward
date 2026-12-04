@@ -1,0 +1,6 @@
+# polyglot-sql's large Expression enum needs a deeper stack in debug tests and WASM builds.
+[env]
+RUST_MIN_STACK = "33554432"
+
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=8388608"]

@@ -927,6 +927,7 @@ mod tests {
             TrustedRelation {
                 kind: "table".into(),
                 sensitivity_labels: Some(vec![]),
+                ..Default::default()
             },
         );
         s.denied_labels = vec!["PII".into()];
@@ -975,9 +976,18 @@ mod tests {
                     is_write_target: false,
                 }],
                 functions: vec!["COUNT".into()],
+                function_calls: vec![],
+                column_refs: vec![],
                 unsupported_relation: false,
                 has_locks: false,
                 has_nested_write_cte: false,
+                has_dynamic_sql: false,
+                has_procedural_block: false,
+                has_table_function: false,
+                has_bind_parameters: false,
+                has_unresolved_column: false,
+                has_unresolved_view: false,
+                has_view_cycle: false,
             }],
             parse_error: None,
             input_bounds_violation: None,

@@ -190,6 +190,7 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   assert.equal(dbtSnap.operation, "analyze");
   assert.ok(dbtSnap.snapshot_id.startsWith("sha256:"));
   assert.ok(dbtSnap.evidence_id.startsWith("sha256:"));
+  // Slimmed single-shot MUST match unslimmed single-shot byte-for-byte on snapshot_id & evidence_id
   assert.equal(dbtSnap.snapshot_id, dbtSnapRaw.snapshot_id);
   assert.equal(dbtSnap.evidence_id, dbtSnapRaw.evidence_id);
   assert.deepEqual(dbtSnap.artifacts, dbtSnapRaw.artifacts);
@@ -353,5 +354,305 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   await assert.rejects(
     () => runWasmWorker("__spin_for_cancel_test__", { edges: [] }, { wasmPath, signal: ac.signal, timeoutMs: 5000 }),
     /WASM_CANCELLED/,
+  );
+});
+
+test("Stage 1 complex SQL conformance parity: WASM matches all 28 frozen native fixtures", async (t) => {
+  const wasmPath = defaultWasmPath();
+  if (!fs.existsSync(wasmPath)) {
+    t.skip(`WASM binary not staged at ${wasmPath}`);
+    return;
+  }
+  const fixturePath = new URL(
+    "../../../native/crates/sqlward-adapter-polyglot/tests/fixtures/complex_conformance.json",
+    import.meta.url,
+  );
+  const suite = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  const wasm = await instantiateWasm(wasmPath);
+
+  for (const c of suite.cases) {
+    const req = {
+      dialect: c.dialect,
+      sql: c.sql,
+      ...(c.catalogSchema ? { catalogSchema: c.catalogSchema } : {}),
+      ...(c.defaultSchema ? { defaultSchema: c.defaultSchema } : {}),
+    };
+    if (c.expectedStatus === "ERROR") {
+      assert.throws(() => wasm.parseColumn(req), `case ${c.id} must fail closed in WASM`);
+      continue;
+    }
+    const res = wasm.parseColumn(req);
+    assert.equal(res.status, c.expectedStatus, `case ${c.id} status mismatch: notes=${JSON.stringify(res.notes)}`);
+    const actualEdges = (res.statements || []).flatMap((s) =>
+      (s.edges || []).map((e) => ({
+        ...e,
+        dependencyType: e.dependencyType === "DIRECT" ? "Direct" : e.dependencyType === "INDIRECT" ? "Indirect" : e.dependencyType,
+      })),
+    );
+    if (c.expectedStatus === "INCONCLUSIVE") {
+      assert.equal(actualEdges.length, 0, `case ${c.id} must not fabricate edges`);
+    } else {
+      const rep = compareEdges(actualEdges, c.expectedDirect || [], c.expectedIndirect || []);
+      assert.equal(
+        rep.isMatch,
+        true,
+        `case ${c.id} WASM mismatch: missing=${JSON.stringify(rep.missingInActual)} unexpected=${JSON.stringify(rep.unexpectedInActual)}`,
+      );
+    }
+  }
+});
+
+test("Stage 2 dynamic SQL & function policy parity: WASM matches all 25 frozen cases", async (t) => {
+  const wasmPath = defaultWasmPath();
+  if (!fs.existsSync(wasmPath)) {
+    t.skip(`WASM binary not staged at ${wasmPath}`);
+    return;
+  }
+  const fixturePath = new URL(
+    "../../../native/crates/sqlward-worker/tests/fixtures/dynamic_function_policy.json",
+    import.meta.url,
+  );
+  const suite = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  const wasm = await instantiateWasm(wasmPath);
+
+  for (const c of suite.cases) {
+    const snap = structuredClone(suite.baseSnapshot);
+    if (c.allowedFunctionsOverride) {
+      snap.allowedFunctions = c.allowedFunctionsOverride;
+    }
+    snap.relations =
+      c.dialect === "oracle"
+        ? { "ODS.ORDERS": { kind: "table", sensitivityLabels: [] } }
+        : { "ods.orders": { kind: "table", sensitivityLabels: [] } };
+    const report = wasm.evaluatePolicy({
+      dialect: c.dialect,
+      sql: c.sql,
+      snapshot: snap,
+      principal: suite.principal,
+      caseSettingProvided: true,
+    });
+    assert.equal(
+      report.decision,
+      c.expectedDecision,
+      `case ${c.id} WASM decision mismatch: got ${report.decision}, reasons=${JSON.stringify(report.reasonCodes)}`,
+    );
+    assert.ok(
+      (report.reasonCodes || []).includes(c.expectedReasonContains),
+      `case ${c.id} missing reason ${c.expectedReasonContains}; got ${JSON.stringify(report.reasonCodes)}`,
+    );
+  }
+});
+
+test("Stage 3 transitive column ACL parity: WASM matches all 22 frozen cases", async (t) => {
+  const wasmPath = defaultWasmPath();
+  if (!fs.existsSync(wasmPath)) {
+    t.skip(`WASM binary not staged at ${wasmPath}`);
+    return;
+  }
+  const fixturePath = new URL(
+    "../../../native/crates/sqlward-worker/tests/fixtures/transitive_column_acl.json",
+    import.meta.url,
+  );
+  const suite = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  const wasm = await instantiateWasm(wasmPath);
+
+  for (const c of suite.cases) {
+    const snap = structuredClone(suite.baseSnapshot);
+    if (c.catalogStale) {
+      snap.catalogStale = true;
+    }
+    const principal =
+      c.principal === "auditor"
+        ? suite.auditorPrincipal
+        : c.principal === "blockedAuditor"
+          ? suite.blockedAuditorPrincipal
+          : suite.analystPrincipal;
+    const report = wasm.evaluatePolicy({
+      dialect: c.dialect,
+      sql: c.sql,
+      snapshot: snap,
+      principal,
+      caseSettingProvided: true,
+    });
+    assert.equal(
+      report.decision,
+      c.expectedDecision,
+      `case ${c.id} WASM decision mismatch: got ${report.decision}, reasons=${JSON.stringify(report.reasonCodes)}`,
+    );
+    assert.ok(
+      (report.reasonCodes || []).includes(c.expectedReason),
+      `case ${c.id} missing reason ${c.expectedReason}; got ${JSON.stringify(report.reasonCodes)}`,
+    );
+  }
+});
+
+test("Stage 4 semantic context retrieval parity: WASM ranking, redaction, staleness, and repair hints", async (t) => {
+  const wasmPath = defaultWasmPath();
+  if (!fs.existsSync(wasmPath)) {
+    t.skip(`WASM binary not staged at ${wasmPath}`);
+    return;
+  }
+  const wasm = await instantiateWasm(wasmPath);
+  const req = {
+    tenantId: "tenant-a",
+    principalId: "analyst-1",
+    principalRoles: ["analyst"],
+    query: "Calculate net revenue and trace upstream source",
+    draftSql: "SELECT * FROM dws.fct_revenue",
+    dialect: "postgres",
+    catalogVersion: "2026.12",
+    catalogRevision: "rev-1",
+    catalogStale: false,
+    policyDigest: "a".repeat(64),
+    deniedLabels: ["PII", "PCI"],
+    catalogTables: [
+      {
+        table: "dws.fct_revenue",
+        tenantId: "tenant-a",
+        semanticTags: ["revenue"],
+        semanticProvenance: "DECLARED",
+        columns: [
+          { name: "order_id", semanticProvenance: "DECLARED" },
+          { name: "net_gmv", semanticTags: ["revenue"], semanticProvenance: "DECLARED" },
+        ],
+      },
+      {
+        table: "ods.checkout_events",
+        tenantId: "tenant-a",
+        semanticProvenance: "UNKNOWN",
+        columns: [
+          { name: "gross_amt", semanticProvenance: "INFERRED" },
+          { name: "card_pan", sensitivityLabels: ["PCI"], semanticProvenance: "DECLARED" },
+        ],
+      },
+      {
+        table: "hr.secret_pii",
+        tenantId: "tenant-a",
+        sensitivityLabels: ["PII"],
+        semanticTags: ["revenue"],
+        semanticProvenance: "DECLARED",
+        columns: [{ name: "ssn", sensitivityLabels: ["PII"] }],
+      },
+    ],
+    lineageEdges: [
+      {
+        sourceTable: "ods.checkout_events",
+        sourceColumn: "gross_amt",
+        targetTable: "dws.fct_revenue",
+        targetColumn: "net_gmv",
+        provenance: "INFERRED",
+      },
+    ],
+    dbtNodes: [],
+  };
+  const res = wasm.retrieveContext(req);
+  assert.equal(res.contractVersion, "semantic-context-retrieval/v1");
+  assert.equal(res.status, "OK");
+  assert.equal(res.redactedTableCount, 1);
+  assert.equal(res.redactedColumnCount, 1);
+  const names = res.rankedTables.map((x) => x.table);
+  assert.deepEqual(names, ["dws.fct_revenue", "ods.checkout_events"]);
+  assert.ok(!JSON.stringify(res).includes("hr.secret_pii"));
+  assert.ok(!JSON.stringify(res).includes("card_pan"));
+  assert.ok(res.repairHints.some((h) => h.code === "REPAIR_EXPAND_WILDCARD"));
+
+  const stale = wasm.retrieveContext({ ...req, catalogStale: true });
+  assert.equal(stale.status, "NEED_CONTEXT");
+  assert.ok(stale.reasonCodes.includes("CONTEXT_STALE_CATALOG"));
+});
+
+test("Stage 5 independent SQL red-team parity: WASM matches all 49 stratified + holdout cases with 0 false ALLOW", async (t) => {
+  const wasmPath = defaultWasmPath();
+  if (!fs.existsSync(wasmPath)) {
+    t.skip(`WASM binary not staged at ${wasmPath}`);
+    return;
+  }
+  const redteamPath = new URL("../../../benchmarks/tools/run_sql_redteam.mjs", import.meta.url);
+  if (!fs.existsSync(redteamPath)) {
+    t.skip("private redteam corpus absent in standalone public repository");
+    return;
+  }
+  const { runRedteamWasm } = await import(redteamPath.href);
+  const report = await runRedteamWasm({ wasmPath });
+  assert.equal(report.releaseGatePass, true, JSON.stringify(report.partitions, null, 2));
+  assert.equal(report.partitions.stratified.totals.total, 35);
+  assert.equal(report.partitions.stratified.totals.falseAllow, 0);
+  assert.equal(report.partitions.stratified.totals.falseBlock, 0);
+  assert.equal(report.partitions.hidden_holdout.totals.total, 14);
+  assert.equal(report.partitions.hidden_holdout.totals.falseAllow, 0);
+  assert.equal(report.partitions.hidden_holdout.totals.falseBlock, 0);
+});
+
+test("Stage 7 prepared catalog cache parity, tenant isolation, staleness, and eviction in WASM", async (t) => {
+  const wasmPath = defaultWasmPath();
+  if (!fs.existsSync(wasmPath)) {
+    t.skip(`WASM binary not staged at ${wasmPath}`);
+    return;
+  }
+  const wasm = await instantiateWasm(wasmPath);
+  const snapshot = {
+    policyId: "pol-stage7-wasm",
+    policyVersion: "1.0.0",
+    profile: "read-only",
+    deniedLabels: ["PII"],
+    allowedRoles: ["analyst"],
+    allowedTenants: ["tenant-a"],
+    catalogVersion: "cat-s7",
+    enforceColumnAcl: true,
+    relations: {
+      "ods.orders": {
+        kind: "table",
+        sensitivityLabels: [],
+        columns: ["order_id", "amount", "ssn"],
+        columnLabels: { ssn: ["PII"] },
+      },
+    },
+  };
+  const principalA = { principalId: "u1", tenantId: "tenant-a", roles: ["analyst"] };
+  const principalB = { principalId: "u2", tenantId: "tenant-b", roles: ["analyst"] };
+
+  const prepared = wasm.preparePolicySnapshot({ tenantId: "tenant-a", snapshot });
+  assert.ok(prepared.handle.startsWith("ps-"));
+  assert.equal(prepared.relationCount, 1);
+
+  // Parity on clean query + PII denial
+  for (const [sql, expected] of [
+    ["SELECT order_id, amount FROM ods.orders", "ALLOW"],
+    ["SELECT order_id FROM ods.orders WHERE ssn = '1'", "DENY"],
+  ]) {
+    const raw = wasm.evaluatePolicy({ sql, dialect: "postgres", snapshot, principal: principalA });
+    const cached = wasm.evaluatePolicyPrepared({
+      handle: prepared.handle,
+      sql,
+      dialect: "postgres",
+      principal: principalA,
+    });
+    assert.equal(raw.decision, expected);
+    assert.equal(cached.decision, raw.decision);
+    assert.deepEqual(cached.reasonCodes, raw.reasonCodes);
+  }
+
+  // Strict cross-tenant isolation
+  const cross = wasm.evaluatePolicyPrepared({
+    handle: prepared.handle,
+    sql: "SELECT order_id FROM ods.orders",
+    dialect: "postgres",
+    principal: principalB,
+  });
+  assert.equal(cross.decision, "DENY");
+  assert.ok(cross.reasonCodes.includes("POLICY_DENIED_PRINCIPAL"));
+
+  // Explicit eviction / rollback
+  const evicted = wasm.evictPolicySnapshot({ handle: prepared.handle });
+  assert.equal(evicted.evicted, true);
+  assert.throws(
+    () =>
+      wasm.evaluatePolicyPrepared({
+        handle: prepared.handle,
+        sql: "SELECT order_id FROM ods.orders",
+        dialect: "postgres",
+        principal: principalA,
+      }),
+    /POLICY_SESSION_NOT_FOUND/,
   );
 });

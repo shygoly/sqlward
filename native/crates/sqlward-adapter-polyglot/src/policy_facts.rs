@@ -4,11 +4,14 @@
 //! CTE non-shadowing on qualified/write targets, T-SQL locking hint detection, and nested
 //! write-CTE / side-effect escalation.
 
-use crate::{dialect_type, parse_expressions};
+use crate::column_deps::{extract_statement_column_deps, ColumnAclCatalog};
+use crate::{dialect_type, parse_expressions_bounded, MAX_DEFAULT_AST_DEPTH};
 use polyglot_sql::expressions::{Expression, Identifier, TableRef};
 use polyglot_sql::traversal::ExpressionWalk;
 use sqlward_binding::{fold_ident, graph_ident, normalize_dialect};
-use sqlward_ir::{PolicyRelationRef, PolicyStatementFacts, StatementShape};
+use sqlward_ir::{
+    FunctionKind, PolicyFunctionCall, PolicyRelationRef, PolicyStatementFacts, StatementShape,
+};
 use std::collections::BTreeSet;
 
 const LOCKING_TABLE_HINTS: &[&str] = &[
@@ -41,6 +44,62 @@ pub fn has_dynamic_template_markers(sql: &str) -> bool {
         || sql.contains("%{")
         || sql.contains("<%")
         || sql.contains("%>")
+        || sql.contains("#{")
+}
+
+/// Detect dynamic SQL statements or procedural execution blocks that cannot be statically
+/// authorized (never matches safe value-position bind parameters like `$1`, `?`, `:id`, `@id`).
+pub fn has_dynamic_sql_or_procedural_prefix(sql: &str) -> (bool, bool) {
+    let trimmed = sql.trim_start();
+    let upper = trimmed.to_ascii_uppercase();
+    let tokens: Vec<&str> = upper.split_whitespace().collect();
+    let first = tokens.first().copied().unwrap_or("");
+    let second = tokens.get(1).copied().unwrap_or("");
+
+    let is_dynamic = (first == "EXECUTE" && (second == "IMMEDIATE" || second.starts_with('(')))
+        || (first == "EXEC"
+            && (second.starts_with('(')
+                || second == "SP_EXECUTESQL"
+                || second == "DBO.SP_EXECUTESQL"))
+        || first == "PREPARE"
+        || upper.contains("EXECUTE IMMEDIATE")
+        || upper.contains("SP_EXECUTESQL")
+        || upper.contains("DBMS_SQL.")
+        || has_dynamic_table_position_param(&upper);
+
+    let is_procedural = (first == "DO" && (upper.contains("$$") || upper.contains("LANGUAGE")))
+        || first == "CALL"
+        || (first == "EXEC" && !is_dynamic)
+        || (first == "EXECUTE" && !is_dynamic)
+        || first == "DECLARE"
+        || (first == "BEGIN"
+            && (upper.contains("END") || upper.contains("EXECUTE") || upper.contains("SELECT")))
+        || (first == "CREATE"
+            && matches!(second, "PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER" | "OR"))
+            && (upper.contains(" PROCEDURE ")
+                || upper.contains(" PROC ")
+                || upper.contains(" FUNCTION ")
+                || upper.contains(" TRIGGER "));
+
+    (is_dynamic, is_procedural)
+}
+
+fn has_dynamic_table_position_param(upper_sql: &str) -> bool {
+    let tokens: Vec<&str> = upper_sql.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        if matches!(pair[0], "FROM" | "JOIN" | "INTO" | "TABLE") {
+            let next = pair[1].trim_start_matches('(');
+            if next.starts_with(':')
+                || next.starts_with('$')
+                || next == "?"
+                || next.starts_with('@')
+                || next.starts_with("IDENTIFIER(")
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Parse `sql` under `dialect` and extract parser-independent `PolicyStatementFacts` per statement.
@@ -51,6 +110,28 @@ pub fn extract_policy_facts(
     max_input_bytes: usize,
     max_ast_nodes: usize,
     case_setting_provided: bool,
+) -> ExtractedPolicyFacts {
+    extract_policy_facts_with_catalog(
+        sql,
+        dialect,
+        default_schema,
+        max_input_bytes,
+        max_ast_nodes,
+        case_setting_provided,
+        None,
+    )
+}
+
+/// Parse `sql` under `dialect` and extract statement facts plus optional transitive column/view
+/// dependencies when `acl_catalog` is provided.
+pub fn extract_policy_facts_with_catalog(
+    sql: &str,
+    dialect: &str,
+    default_schema: Option<&str>,
+    max_input_bytes: usize,
+    max_ast_nodes: usize,
+    case_setting_provided: bool,
+    acl_catalog: Option<&ColumnAclCatalog>,
 ) -> ExtractedPolicyFacts {
     let mut out = ExtractedPolicyFacts {
         dialect: dialect.to_string(),
@@ -81,16 +162,59 @@ pub fn extract_policy_facts(
         return out;
     }
 
+    let (dyn_sql, proc_block) = has_dynamic_sql_or_procedural_prefix(sql);
+    if dyn_sql {
+        out.has_dynamic_templates = true;
+        return out;
+    }
+    if proc_block {
+        out.statements.push(PolicyStatementFacts {
+            statement_index: 0,
+            operation: "PROCEDURAL_BLOCK".into(),
+            shape: StatementShape::SideEffect,
+            analyzable_write: false,
+            relations: vec![],
+            functions: vec![],
+            function_calls: vec![],
+            column_refs: vec![],
+            unsupported_relation: false,
+            has_locks: false,
+            has_nested_write_cte: false,
+            has_dynamic_sql: false,
+            has_procedural_block: true,
+            has_table_function: false,
+            has_bind_parameters: false,
+            has_unresolved_column: false,
+            has_unresolved_view: false,
+            has_view_cycle: false,
+        });
+        return out;
+    }
+
     let norm_dialect = normalize_dialect(dialect).unwrap_or(dialect);
 
-    let exprs = match parse_expressions(sql, dialect) {
+    let exprs = match parse_expressions_bounded(
+        sql,
+        dialect,
+        max_input_bytes,
+        max_ast_nodes,
+        MAX_DEFAULT_AST_DEPTH,
+    ) {
         Ok(list) if !list.is_empty() => list,
         Ok(_) => {
             out.parse_error = Some("empty statement list".into());
             return out;
         }
-        Err(_) => {
-            out.parse_error = Some("SQL parse error".into());
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("node limit") || msg.contains("depth limit") {
+                out.ast_limit_violation = Some("parsed AST exceeds configured bounds".into());
+            } else if msg.contains("byte limit") {
+                out.input_bounds_violation =
+                    Some("input exceeds configured static-analysis byte limit".into());
+            } else {
+                out.parse_error = Some("SQL parse error".into());
+            }
             return out;
         }
     };
@@ -113,8 +237,31 @@ pub fn extract_policy_facts(
     }
 
     for (idx, stmt) in exprs.iter().enumerate() {
-        out.statements
-            .push(classify_statement(stmt, idx, norm_dialect, default_schema));
+        let mut facts = classify_statement(stmt, idx, norm_dialect, default_schema);
+        if let Some(cat) = acl_catalog {
+            let deps = extract_statement_column_deps(stmt, norm_dialect, default_schema, cat);
+            // Propagate any base physical relations discovered through view expansion into `relations`.
+            let mut seen_rel: BTreeSet<String> = facts
+                .relations
+                .iter()
+                .map(|r| r.canonical_key.to_ascii_lowercase())
+                .collect();
+            for cr in &deps.column_refs {
+                let k = cr.relation.to_ascii_lowercase();
+                if seen_rel.insert(k) {
+                    facts.relations.push(PolicyRelationRef {
+                        canonical_key: cr.relation.clone(),
+                        qualified: cr.relation.contains('.'),
+                        is_write_target: false,
+                    });
+                }
+            }
+            facts.column_refs = deps.column_refs;
+            facts.has_unresolved_column = deps.unresolved_column;
+            facts.has_unresolved_view = deps.unresolved_view;
+            facts.has_view_cycle = deps.view_cycle;
+        }
+        out.statements.push(facts);
     }
 
     out
@@ -276,7 +423,15 @@ fn json_contains_locking_hint(val: &serde_json::Value) -> bool {
     }
 }
 
-fn extract_function_name(node: &Expression) -> Option<String> {
+fn extract_function_call(node: &Expression) -> Option<PolicyFunctionCall> {
+    let make = |name: String, kind: FunctionKind| -> PolicyFunctionCall {
+        let schema_qualified = name.contains('.');
+        PolicyFunctionCall {
+            name,
+            kind,
+            schema_qualified,
+        }
+    };
     match node {
         Expression::Function(f) => {
             if !f.qualified_name.is_empty() {
@@ -288,11 +443,23 @@ fn extract_function_name(node: &Expression) -> Option<String> {
                     .collect::<Vec<_>>()
                     .join(".");
                 if !joined.is_empty() {
-                    return Some(joined);
+                    return Some(make(joined, FunctionKind::Unknown));
                 }
             }
             let n = f.name.trim().to_ascii_uppercase();
-            (!n.is_empty()).then_some(n)
+            if n.is_empty() {
+                return None;
+            }
+            let kind = match n.as_str() {
+                "GENERATE_SERIES" | "UNNEST" | "EXPLODE" | "OPENROWSET" | "OPENQUERY"
+                | "OPENDATASOURCE" | "JSON_TABLE" | "XMLTABLE" | "TABLE" => {
+                    FunctionKind::TableValued
+                }
+                "ROW_NUMBER" | "RANK" | "DENSE_RANK" | "LAG" | "LEAD" | "FIRST_VALUE"
+                | "LAST_VALUE" | "NTH_VALUE" | "NTILE" => FunctionKind::Window,
+                _ => FunctionKind::Scalar,
+            };
+            Some(make(n, kind))
         }
         Expression::Anonymous(a) => match a.this.as_ref() {
             Expression::Column(c) => {
@@ -301,19 +468,92 @@ fn extract_function_name(node: &Expression) -> Option<String> {
                     parts.push(t.name.trim().to_ascii_uppercase());
                 }
                 parts.push(c.name.name.trim().to_ascii_uppercase());
-                Some(parts.join("."))
+                Some(make(parts.join("."), FunctionKind::Unknown))
+            }
+            Expression::Dot(d) => {
+                let mut parts = Vec::new();
+                if let Expression::Column(c) = &d.this {
+                    if let Some(t) = &c.table {
+                        parts.push(t.name.trim().to_ascii_uppercase());
+                    }
+                    parts.push(c.name.name.trim().to_ascii_uppercase());
+                }
+                parts.push(d.field.name.trim().to_ascii_uppercase());
+                Some(make(parts.join("."), FunctionKind::Unknown))
             }
             _ => None,
         },
-        Expression::Count(_) => Some("COUNT".into()),
-        Expression::Sum(_) => Some("SUM".into()),
-        Expression::Avg(_) => Some("AVG".into()),
-        Expression::Min(_) => Some("MIN".into()),
-        Expression::Max(_) => Some("MAX".into()),
-        Expression::Coalesce(_) => Some("COALESCE".into()),
-        Expression::Concat(_) => Some("CONCAT".into()),
-        Expression::ArrayAgg(_) => Some("ARRAY_AGG".into()),
+        Expression::MethodCall(mc) => {
+            let mut parts = Vec::new();
+            collect_method_prefix(&mc.this, &mut parts);
+            let m = mc.method.name.trim().to_ascii_uppercase();
+            if !m.is_empty() {
+                parts.push(m);
+            }
+            if parts.is_empty() {
+                None
+            } else {
+                Some(make(parts.join("."), FunctionKind::Unknown))
+            }
+        }
+        Expression::Count(_) => Some(make("COUNT".into(), FunctionKind::Aggregate)),
+        Expression::Sum(_) => Some(make("SUM".into(), FunctionKind::Aggregate)),
+        Expression::Avg(_) => Some(make("AVG".into(), FunctionKind::Aggregate)),
+        Expression::Min(_) => Some(make("MIN".into(), FunctionKind::Aggregate)),
+        Expression::Max(_) => Some(make("MAX".into(), FunctionKind::Aggregate)),
+        Expression::ArrayAgg(_) => Some(make("ARRAY_AGG".into(), FunctionKind::Aggregate)),
+        Expression::Coalesce(_) => Some(make("COALESCE".into(), FunctionKind::Scalar)),
+        Expression::Concat(_) => Some(make("CONCAT".into(), FunctionKind::Scalar)),
+        Expression::Upper(_) => Some(make("UPPER".into(), FunctionKind::Scalar)),
+        Expression::Lower(_) => Some(make("LOWER".into(), FunctionKind::Scalar)),
+        Expression::Substring(_) => Some(make("SUBSTRING".into(), FunctionKind::Scalar)),
+        Expression::Extract(_) => Some(make("EXTRACT".into(), FunctionKind::Scalar)),
+        Expression::NullIf(_) => Some(make("NULLIF".into(), FunctionKind::Scalar)),
+        Expression::TryCast(_) => Some(make("TRY_CAST".into(), FunctionKind::Scalar)),
+        Expression::RegexpExtract(_) => Some(make("REGEXP_EXTRACT".into(), FunctionKind::Scalar)),
+        Expression::JsonExtract(_) => Some(make("JSON_EXTRACT".into(), FunctionKind::Scalar)),
+        Expression::Unnest(_) => Some(make("UNNEST".into(), FunctionKind::TableValued)),
+        Expression::Explode(_) => Some(make("EXPLODE".into(), FunctionKind::TableValued)),
+        Expression::Lateral(lat) => {
+            if let Some(mut fc) = extract_function_call(&lat.this) {
+                fc.kind = FunctionKind::TableValued;
+                Some(fc)
+            } else {
+                None
+            }
+        }
         _ => None,
+    }
+}
+
+fn collect_method_prefix(expr: &Expression, out: &mut Vec<String>) {
+    match expr {
+        Expression::Column(c) => {
+            if let Some(t) = &c.table {
+                let s = t.name.trim().to_ascii_uppercase();
+                if !s.is_empty() {
+                    out.push(s);
+                }
+            }
+            let s = c.name.name.trim().to_ascii_uppercase();
+            if !s.is_empty() {
+                out.push(s);
+            }
+        }
+        Expression::Identifier(id) => {
+            let s = id.name.trim().to_ascii_uppercase();
+            if !s.is_empty() {
+                out.push(s);
+            }
+        }
+        Expression::Dot(d) => {
+            collect_method_prefix(&d.this, out);
+            let s = d.field.name.trim().to_ascii_uppercase();
+            if !s.is_empty() {
+                out.push(s);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -322,11 +562,16 @@ struct ClassifyState {
     relations: Vec<PolicyRelationRef>,
     seen_relations: BTreeSet<(String, bool, bool)>,
     functions: Vec<String>,
-    seen_funcs: BTreeSet<String>,
+    function_calls: Vec<PolicyFunctionCall>,
+    seen_funcs: BTreeSet<(String, bool)>,
     unsupported_relation: bool,
     has_locks: bool,
     has_nested_write_cte: bool,
     has_select_into: bool,
+    has_dynamic_sql: bool,
+    has_procedural_block: bool,
+    has_table_function: bool,
+    has_bind_parameters: bool,
 }
 
 fn push_table_ref(
@@ -428,16 +673,32 @@ fn classify_statement(
         _ => {}
     }
 
-    // Walk full AST for nested writes, locks, functions, and read Table nodes.
+    // Walk full AST for nested writes, locks, functions, table functions, bind params, and read Table nodes.
     let mut nested_side_effect = false;
     for (i, node) in stmt.dfs().enumerate() {
-        if let Some(fn_name) = extract_function_name(node) {
-            if st.seen_funcs.insert(fn_name.clone()) {
-                st.functions.push(fn_name);
+        if let Some(fc) = extract_function_call(node) {
+            let is_tvf = fc.kind == FunctionKind::TableValued;
+            if is_tvf {
+                st.has_table_function = true;
+            }
+            if fc.name == "IDENTIFIER" {
+                st.has_dynamic_sql = true;
+            }
+            if st.seen_funcs.insert((fc.name.clone(), is_tvf)) {
+                if !st.functions.contains(&fc.name) {
+                    st.functions.push(fc.name.clone());
+                }
+                st.function_calls.push(fc);
             }
         }
         match node {
+            Expression::Parameter(_) | Expression::Placeholder(_) => {
+                st.has_bind_parameters = true;
+            }
             Expression::Table(t) => {
+                if t.identifier_func.is_some() {
+                    st.has_dynamic_sql = true;
+                }
                 let is_merge_target =
                     matches!(stmt, Expression::Merge(m) if std::ptr::eq(m.this.as_ref(), node));
                 if !is_merge_target {
@@ -445,6 +706,15 @@ fn classify_statement(
                 }
             }
             Expression::Select(sel) => {
+                // Detect table-valued functions directly in FROM / JOIN clauses.
+                if let Some(from) = &sel.from {
+                    for fe in &from.expressions {
+                        mark_from_table_functions(fe, &mut st);
+                    }
+                }
+                for j in &sel.joins {
+                    mark_from_table_functions(&j.this, &mut st);
+                }
                 if !sel.locks.is_empty() {
                     st.has_locks = true;
                 }
@@ -517,9 +787,36 @@ fn classify_statement(
         analyzable_write,
         relations: st.relations,
         functions: st.functions,
+        function_calls: st.function_calls,
+        column_refs: Vec::new(),
         unsupported_relation: st.unsupported_relation,
         has_locks: st.has_locks,
         has_nested_write_cte: st.has_nested_write_cte,
+        has_dynamic_sql: st.has_dynamic_sql,
+        has_procedural_block: st.has_procedural_block,
+        has_table_function: st.has_table_function,
+        has_bind_parameters: st.has_bind_parameters,
+        has_unresolved_column: false,
+        has_unresolved_view: false,
+        has_view_cycle: false,
+    }
+}
+
+fn mark_from_table_functions(expr: &Expression, st: &mut ClassifyState) {
+    let inner = match expr {
+        Expression::Alias(a) => &a.this,
+        Expression::Lateral(l) => &l.this,
+        other => other,
+    };
+    if let Some(mut fc) = extract_function_call(inner) {
+        fc.kind = FunctionKind::TableValued;
+        st.has_table_function = true;
+        if st.seen_funcs.insert((fc.name.clone(), true)) {
+            if !st.functions.contains(&fc.name) {
+                st.functions.push(fc.name.clone());
+            }
+            st.function_calls.push(fc);
+        }
     }
 }
 

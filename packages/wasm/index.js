@@ -1,5 +1,5 @@
 /**
- * Offline Node & WASM runtime SDK (`@sqlward/wasm`, v0.3.2).
+ * Offline Node & WASM runtime SDK (`@szdatatalk/sqlward`, v0.3.2).
  *
  * Zero Python dependency, zero compiler required at runtime, zero network access.
  * Executes `sqlward_wasm.wasm` directly in-process or inside a terminable
@@ -154,6 +154,8 @@ export function defaultWasmPath() {
     return process.env.LINEAGEKIT_WASM_PATH;
   }
   const candidates = [
+    path.resolve(__dirname, "wasm/sqlward_wasm.wasm"),
+    path.resolve(__dirname, "sqlward_wasm.wasm"),
     path.resolve(__dirname, "../../evidence/phase2/artifacts/wasm/sqlward_wasm.wasm"),
     path.resolve(__dirname, "../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm"),
     path.resolve(__dirname, "../../native/target/wasm32-unknown-unknown/debug/sqlward_wasm.wasm"),
@@ -477,6 +479,15 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     evaluatePolicy(request) {
       return callSingleJson(ex.sw_wasm_policy_eval, request);
     },
+    preparePolicySnapshot(request) {
+      return callSingleJson(ex.sw_wasm_prepare_policy, request);
+    },
+    evaluatePolicyPrepared(request) {
+      return callSingleJson(ex.sw_wasm_policy_eval_prepared, request);
+    },
+    evictPolicySnapshot(request) {
+      return callSingleJson(ex.sw_wasm_evict_policy, request);
+    },
     verifyReceipt(request) {
       return callSingleJson(ex.sw_wasm_receipt_verify, request);
     },
@@ -546,6 +557,9 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     },
     verifyInterop(request) {
       return callSingleJson(ex.sw_wasm_interop_verify, request);
+    },
+    retrieveContext(request) {
+      return callSingleJson(ex.sw_wasm_context_retrieve, request);
     },
     graphDigestFromEdges(edges) {
       const json = normalizeEdgesPayload(edges);

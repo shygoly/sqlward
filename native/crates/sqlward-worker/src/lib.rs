@@ -10,16 +10,19 @@
 
 use serde::{Deserialize, Serialize};
 use sqlward_adapter_polyglot::{
-    analyze_sql_with_options, extract_policy_facts, fold_ident, identifier_policy,
-    normalize_dialect, AnalyzeOptions, AnalyzeResult, CatalogMap, ADAPTER_VERSION, UPSTREAM_PIN,
+    analyze_sql_with_options, extract_policy_facts_with_catalog, fold_ident, identifier_policy,
+    normalize_dialect, AnalyzeOptions, AnalyzeResult, CatalogMap, ColumnAclCatalog,
+    ExtractedPolicyFacts, ADAPTER_VERSION, UPSTREAM_PIN,
 };
 use sqlward_ir::{CatalogCompleteness, ColumnEdge, DependencyType};
 use sqlward_lineage::{
     bound_graph_from_edges, canonical_graph_digest, impact_downstream, ImpactReport,
 };
 use sqlward_policy::m6_policy::{
-    evaluate_policy_v1, PolicyDecisionReport, PolicyEvaluationInput, PolicySnapshot,
-    TrustedPrincipal,
+    evaluate_policy_v1, evaluate_policy_v1_prepared, PolicyDecision, PolicyDecisionReport,
+    PolicyDiagnostic, PolicyEvaluationInput, PolicySnapshot, PreparedPolicySnapshot,
+    TrustedPrincipal, POLICY_CONTRACT_VERSION, POLICY_FUNCTION_REGISTRY_VERSION,
+    POLICY_REASON_VERSION,
 };
 use sqlward_policy::m6_receipt::{
     verify_decision_receipt_v1, DecisionReceipt, ReceiptKey, ReceiptKeyRegistry, ReceiptKeyState,
@@ -968,6 +971,169 @@ pub fn parse_column_contract_isolated(
     ))
 }
 
+/// Tenant- and policy-isolated prepared evaluation session for high-throughput native
+/// evaluation over large catalogs (100 / 1000 / 5000+ tables).
+///
+/// Pre-validates, pre-normalizes, and pre-indexes the `PolicySnapshot` and `ColumnAclCatalog`
+/// ONCE, and maintains a bounded IR/AST fact cache (cap 256 entries) strictly scoped to a single
+/// `(tenant_id, policy_digest, catalog_version)` tuple. Never shares state across tenants and
+/// never serves cached ALLOW for stale catalogs.
+pub struct PreparedPolicySession {
+    tenant_id: String,
+    prepared: PreparedPolicySnapshot,
+    acl_catalog: Option<ColumnAclCatalog>,
+    facts_cache: std::sync::Mutex<std::collections::HashMap<String, ExtractedPolicyFacts>>,
+    cache_order: std::sync::Mutex<std::collections::VecDeque<String>>,
+    max_cache_entries: usize,
+    max_input_bytes: usize,
+}
+
+impl PreparedPolicySession {
+    pub fn new(
+        tenant_id: impl Into<String>,
+        snapshot: &PolicySnapshot,
+        limits: &WorkerLimits,
+    ) -> Self {
+        let prepared = PreparedPolicySnapshot::prepare(snapshot);
+        let acl_catalog = if prepared.requires_column_acl {
+            let mut cat = ColumnAclCatalog::default();
+            for (k, rel) in &prepared.normalized.relations {
+                if let Some(cols) = &rel.columns {
+                    cat.table_columns.insert(k.clone(), cols.clone());
+                }
+                if rel.kind.eq_ignore_ascii_case("view") || rel.view_sql.is_some() {
+                    cat.views.insert(k.clone(), rel.view_sql.clone());
+                }
+            }
+            cat.build_index();
+            Some(cat)
+        } else {
+            None
+        };
+        Self {
+            tenant_id: tenant_id.into(),
+            prepared,
+            acl_catalog,
+            facts_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            cache_order: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            max_cache_entries: 256,
+            max_input_bytes: limits.max_input_bytes,
+        }
+    }
+
+    pub fn policy_digest(&self) -> &str {
+        &self.prepared.identity.digest
+    }
+
+    pub fn tenant_id(&self) -> &str {
+        &self.tenant_id
+    }
+
+    pub fn evaluate(
+        &self,
+        sql: &str,
+        dialect: &str,
+        principal: Option<&TrustedPrincipal>,
+        default_schema: Option<&str>,
+        case_setting_provided: bool,
+    ) -> PolicyDecisionReport {
+        let sql_hash = sha256_hex(sql.as_bytes());
+        // Strict tenant isolation: never allow a principal from another tenant to use this session.
+        if let Some(p) = principal {
+            if p.tenant_id.as_deref() != Some(self.tenant_id.as_str()) {
+                return PolicyDecisionReport {
+                    contract_version: POLICY_CONTRACT_VERSION.into(),
+                    reason_code_version: POLICY_REASON_VERSION.into(),
+                    function_registry_version: POLICY_FUNCTION_REGISTRY_VERSION.into(),
+                    decision: PolicyDecision::Deny,
+                    parse_status: "SKIPPED".into(),
+                    sql_hash,
+                    statement_count: 0,
+                    policy_snapshot: self.prepared.identity.clone(),
+                    principal: Some(p.clone()),
+                    statements: Vec::new(),
+                    reason_codes: vec!["POLICY_DENIED_PRINCIPAL".into()],
+                    reason_details: vec![
+                        "trusted principal tenant does not match prepared policy session tenant"
+                            .into(),
+                    ],
+                    diagnostics: vec![PolicyDiagnostic {
+                        code: "POLICY_SESSION_TENANT_MISMATCH".into(),
+                        severity: "ERROR".into(),
+                        message: "cross-tenant prepared session access denied".into(),
+                        statement_index: None,
+                    }],
+                };
+            }
+        }
+
+        let cache_key = format!(
+            "{}|{}|{}|{}",
+            dialect.to_ascii_lowercase(),
+            default_schema.unwrap_or(""),
+            case_setting_provided,
+            sql_hash
+        );
+
+        let facts = if !self.prepared.normalized.catalog_stale {
+            let cached = self
+                .facts_cache
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&cache_key).cloned());
+            if let Some(hit) = cached {
+                hit
+            } else {
+                let extracted = extract_policy_facts_with_catalog(
+                    sql,
+                    dialect,
+                    default_schema,
+                    self.max_input_bytes,
+                    50_000,
+                    case_setting_provided,
+                    self.acl_catalog.as_ref(),
+                );
+                if let (Ok(mut map), Ok(mut order)) =
+                    (self.facts_cache.lock(), self.cache_order.lock())
+                {
+                    if !map.contains_key(&cache_key) {
+                        if map.len() >= self.max_cache_entries {
+                            if let Some(oldest) = order.pop_front() {
+                                map.remove(&oldest);
+                            }
+                        }
+                        order.push_back(cache_key.clone());
+                        map.insert(cache_key, extracted.clone());
+                    }
+                }
+                extracted
+            }
+        } else {
+            extract_policy_facts_with_catalog(
+                sql,
+                dialect,
+                default_schema,
+                self.max_input_bytes,
+                50_000,
+                case_setting_provided,
+                self.acl_catalog.as_ref(),
+            )
+        };
+
+        let eval_input = PolicyEvaluationInput {
+            dialect: facts.dialect,
+            sql_hash,
+            has_dynamic_templates: facts.has_dynamic_templates,
+            statements: facts.statements,
+            parse_error: facts.parse_error,
+            input_bounds_violation: facts.input_bounds_violation,
+            ast_limit_violation: facts.ast_limit_violation,
+            dialect_setting_required: facts.dialect_setting_required,
+        };
+        evaluate_policy_v1_prepared(&eval_input, &self.prepared, principal)
+    }
+}
+
 /// Evaluate M6 `policy-decision/v1` on a panic-isolated worker thread. Never executes SQL.
 pub fn evaluate_sql_policy_v1_isolated(
     sql: &str,
@@ -990,13 +1156,28 @@ pub fn evaluate_sql_policy_v1_isolated(
         .spawn(move || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let sql_hash = sha256_hex(sql_owned.as_bytes());
-                let facts = extract_policy_facts(
+                let acl_catalog = if snap_owned.requires_column_acl() {
+                    let mut cat = ColumnAclCatalog::default();
+                    for (k, rel) in &snap_owned.relations {
+                        if let Some(cols) = &rel.columns {
+                            cat.table_columns.insert(k.clone(), cols.clone());
+                        }
+                        if rel.kind.eq_ignore_ascii_case("view") || rel.view_sql.is_some() {
+                            cat.views.insert(k.clone(), rel.view_sql.clone());
+                        }
+                    }
+                    Some(cat)
+                } else {
+                    None
+                };
+                let facts = extract_policy_facts_with_catalog(
                     &sql_owned,
                     &dialect_owned,
                     ds_owned.as_deref(),
                     max_bytes,
                     50_000,
                     case_setting_provided,
+                    acl_catalog.as_ref(),
                 );
                 let eval_input = PolicyEvaluationInput {
                     dialect: facts.dialect,

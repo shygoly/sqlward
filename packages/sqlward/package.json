@@ -1,0 +1,42 @@
+{
+  "name": "sqlward",
+  "version": "0.3.2",
+  "license": "Apache-2.0",
+  "description": "SqlWard offline zero-Python WASM SQL lineage, security policy, and adapter runtime (re-exports @szdatatalk/sqlward).",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "sqlward",
+    "szdatatalk",
+    "sql",
+    "lineage",
+    "wasm",
+    "data-governance",
+    "security",
+    "policy",
+    "dbt",
+    "omop"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@szdatatalk/sqlward": "0.3.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

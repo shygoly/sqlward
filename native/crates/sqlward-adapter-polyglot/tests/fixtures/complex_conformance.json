@@ -1,0 +1,360 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "harden-complex-sql-conformance",
+  "cases": [
+    {
+      "id": "c01_nested_cte_chain",
+      "category": "cte_nested",
+      "dialect": "postgres",
+      "sql": "WITH a AS (SELECT user_id, amount FROM ods.orders), b AS (SELECT user_id, SUM(amount) AS total_amt FROM a GROUP BY user_id), c AS (SELECT user_id, total_amt FROM b) INSERT INTO dws.out (user_id, total_amt) SELECT user_id, total_amt FROM c",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "user_id", "targetTable": "dws.out", "targetColumn": "user_id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "amount", "targetTable": "dws.out", "targetColumn": "total_amt", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c02_view_with_nested_cte",
+      "category": "cte_nested",
+      "dialect": "postgres",
+      "sql": "CREATE VIEW dws.v_orders (uid, amt) AS WITH outer_c AS (WITH inner_c AS (SELECT user_id, amount FROM ods.orders) SELECT user_id, amount FROM inner_c) SELECT user_id, amount FROM outer_c",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "user_id", "targetTable": "dws.v_orders", "targetColumn": "uid", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "amount", "targetTable": "dws.v_orders", "targetColumn": "amt", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c03_recursive_cte_hierarchy",
+      "category": "cte_recursive",
+      "dialect": "postgres",
+      "sql": "WITH RECURSIVE org_tree (emp_id, mgr_id) AS (SELECT id, manager_id FROM hr.employees UNION ALL SELECT e.id, e.manager_id FROM hr.employees e JOIN org_tree ot ON e.manager_id = ot.emp_id) INSERT INTO dws.hierarchy (emp_id, mgr_id) SELECT emp_id, mgr_id FROM org_tree",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "hr.employees", "sourceColumn": "id", "targetTable": "dws.hierarchy", "targetColumn": "emp_id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "hr.employees", "sourceColumn": "manager_id", "targetTable": "dws.hierarchy", "targetColumn": "mgr_id", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": [],
+      "forbiddenSourceTables": ["org_tree"]
+    },
+    {
+      "id": "c04_cte_column_aliases_and_star",
+      "category": "cte_star",
+      "dialect": "postgres",
+      "sql": "WITH c (k, amt) AS (SELECT user_id, SUM(amount) FROM ods.orders GROUP BY user_id) INSERT INTO dws.out (user_id, total_amt) SELECT * FROM c",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "user_id", "targetTable": "dws.out", "targetColumn": "user_id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "amount", "targetTable": "dws.out", "targetColumn": "total_amt", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": [],
+      "forbiddenSourceTables": ["c"]
+    },
+    {
+      "id": "c05_cte_shadowing_vs_qualified",
+      "category": "cte_shadowing",
+      "dialect": "postgres",
+      "sql": "WITH orders AS (SELECT id FROM ods.staged_orders) INSERT INTO dws.out (staged_id, raw_id) SELECT o.id, raw.id FROM orders o JOIN ods.orders raw ON o.id = raw.id",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.staged_orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "staged_id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "raw_id", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": [
+        {"sourceTable": "ods.staged_orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "staged_id", "relation": "JOIN", "maskingApplied": false},
+        {"sourceTable": "ods.staged_orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "raw_id", "relation": "JOIN", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "staged_id", "relation": "JOIN", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "raw_id", "relation": "JOIN", "maskingApplied": false}
+      ]
+    },
+    {
+      "id": "c06_correlated_scalar_subquery",
+      "category": "correlated_subquery",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (user_id, max_amt) SELECT u.id, (SELECT MAX(o.amount) FROM ods.orders o WHERE o.user_id = u.id) FROM ods.users u",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.users", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "user_id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "amount", "targetTable": "dws.out", "targetColumn": "max_amt", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "user_id", "targetTable": "dws.out", "targetColumn": "max_amt", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.users", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "max_amt", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c07_exists_and_in_subquery",
+      "category": "correlated_subquery",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (id) SELECT u.id FROM ods.users u WHERE EXISTS (SELECT 1 FROM ods.orders o WHERE o.user_id = u.id) AND u.region_id IN (SELECT r.id FROM ods.regions r)",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.users", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "user_id", "targetTable": "dws.out", "targetColumn": "id", "relation": "FILTER", "maskingApplied": false},
+        {"sourceTable": "ods.users", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "FILTER", "maskingApplied": false},
+        {"sourceTable": "ods.users", "sourceColumn": "region_id", "targetTable": "dws.out", "targetColumn": "id", "relation": "FILTER", "maskingApplied": false},
+        {"sourceTable": "ods.regions", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "FILTER", "maskingApplied": false}
+      ]
+    },
+    {
+      "id": "c08_set_ops_union_intersect_except",
+      "category": "set_operations",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (id) SELECT id FROM ods.a UNION ALL SELECT id FROM ods.b INTERSECT SELECT id FROM ods.c EXCEPT SELECT id FROM ods.d",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.a", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.b", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.c", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.d", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c09_set_op_inside_cte",
+      "category": "set_operations",
+      "dialect": "postgres",
+      "sql": "WITH combined AS (SELECT id, amount FROM ods.orders_2025 UNION ALL SELECT id, amount FROM ods.orders_2026) INSERT INTO dws.out (id, amount) SELECT id, amount FROM combined",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders_2025", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders_2026", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders_2025", "sourceColumn": "amount", "targetTable": "dws.out", "targetColumn": "amount", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders_2026", "sourceColumn": "amount", "targetTable": "dws.out", "targetColumn": "amount", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c10_window_case_cast_between",
+      "category": "expressions_windows",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (user_id, bucket, rn) SELECT o.user_id, CASE WHEN o.amount BETWEEN o.min_amt AND o.max_amt THEN CAST(o.amount AS BIGINT) ELSE o.fallback_amt END, ROW_NUMBER() OVER (PARTITION BY o.region ORDER BY o.created_at DESC) FROM ods.orders o",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "user_id", "targetTable": "dws.out", "targetColumn": "user_id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "amount", "targetTable": "dws.out", "targetColumn": "bucket", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "min_amt", "targetTable": "dws.out", "targetColumn": "bucket", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "max_amt", "targetTable": "dws.out", "targetColumn": "bucket", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "fallback_amt", "targetTable": "dws.out", "targetColumn": "bucket", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "region", "targetTable": "dws.out", "targetColumn": "rn", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "created_at", "targetTable": "dws.out", "targetColumn": "rn", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c11_lateral_join_pg",
+      "category": "lateral_join",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (user_id, latest_amt) SELECT u.id, lat.amt FROM ods.users u CROSS JOIN LATERAL (SELECT o.amount AS amt FROM ods.orders o WHERE o.user_id = u.id) lat",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.users", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "user_id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "amount", "targetTable": "dws.out", "targetColumn": "latest_amt", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c12_derived_subquery_col_aliases_and_upper",
+      "category": "aliases_scalar",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (x, y) SELECT sub.a, sub.b FROM (SELECT id, UPPER(name) FROM ods.users) AS sub(a, b)",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.users", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "x", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.users", "sourceColumn": "name", "targetTable": "dws.out", "targetColumn": "y", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c13a_unqualified_multi_table_with_catalog",
+      "category": "binding_grounding",
+      "dialect": "postgres",
+      "catalogSchema": {
+        "ods.t1": ["id", "col_a"],
+        "ods.t2": ["id", "col_b"]
+      },
+      "sql": "INSERT INTO dws.out (a, b) SELECT col_a, col_b FROM ods.t1 JOIN ods.t2 ON ods.t1.id = ods.t2.id",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.t1", "sourceColumn": "col_a", "targetTable": "dws.out", "targetColumn": "a", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.t2", "sourceColumn": "col_b", "targetTable": "dws.out", "targetColumn": "b", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": [
+        {"sourceTable": "ods.t1", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "a", "relation": "JOIN", "maskingApplied": false},
+        {"sourceTable": "ods.t1", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "b", "relation": "JOIN", "maskingApplied": false},
+        {"sourceTable": "ods.t2", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "a", "relation": "JOIN", "maskingApplied": false},
+        {"sourceTable": "ods.t2", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "b", "relation": "JOIN", "maskingApplied": false}
+      ]
+    },
+    {
+      "id": "c13b_unqualified_ambiguous_fails_closed",
+      "category": "binding_ambiguous",
+      "dialect": "postgres",
+      "catalogSchema": {
+        "ods.t1": ["id"],
+        "ods.t2": ["id"]
+      },
+      "sql": "INSERT INTO dws.out (x) SELECT id FROM ods.t1 JOIN ods.t2 ON ods.t1.id = ods.t2.id",
+      "expectedStatus": "INCONCLUSIVE",
+      "expectedDirect": [],
+      "expectedIndirect": [],
+      "expectedNotesContains": ["UNRESOLVED_COLUMN"]
+    },
+    {
+      "id": "c14_postgres_quoted_case",
+      "category": "dialect_postgres",
+      "dialect": "postgres",
+      "sql": "INSERT INTO \"DWS\".\"Out\" (\"UserId\") SELECT o.\"UserId\" FROM \"ODS\".\"Orders\" o",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ODS.Orders", "sourceColumn": "UserId", "targetTable": "DWS.Out", "targetColumn": "UserId", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c15_mysql_backticks",
+      "category": "dialect_mysql",
+      "dialect": "mysql",
+      "sql": "INSERT INTO `dws`.`out` (`uid`) SELECT COALESCE(`o`.`uid`, `o`.`alt_uid`) FROM `ods`.`orders` `o`",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "uid", "targetTable": "dws.out", "targetColumn": "uid", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "alt_uid", "targetTable": "dws.out", "targetColumn": "uid", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c16_doris_ctas",
+      "category": "dialect_doris",
+      "dialect": "doris",
+      "sql": "CREATE TABLE dws.out AS SELECT o.uid, SUM(o.amt) AS total_amt FROM ods.orders o GROUP BY o.uid",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "uid", "targetTable": "dws.out", "targetColumn": "uid", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "amt", "targetTable": "dws.out", "targetColumn": "total_amt", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "uid", "targetTable": "dws.out", "targetColumn": "uid", "relation": "GROUP_BY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "uid", "targetTable": "dws.out", "targetColumn": "total_amt", "relation": "GROUP_BY", "maskingApplied": false}
+      ]
+    },
+    {
+      "id": "c17_starrocks_view_with_cte",
+      "category": "dialect_starrocks",
+      "dialect": "starrocks",
+      "sql": "CREATE VIEW dws.v_sr (uid) AS WITH src AS (SELECT uid FROM ods.orders) SELECT uid FROM src",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "uid", "targetTable": "dws.v_sr", "targetColumn": "uid", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c18_oracle_folding_and_quoted",
+      "category": "dialect_oracle",
+      "dialect": "oracle",
+      "sql": "INSERT INTO dws.out (id, \"MixedCol\") SELECT id, \"MixedCol\" FROM ods.orders",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "MixedCol", "targetTable": "dws.out", "targetColumn": "MixedCol", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c18b_oracle_quoted_collision_preserved",
+      "category": "dialect_oracle",
+      "dialect": "oracle",
+      "sql": "INSERT INTO dws.out (id, \"id\") SELECT id, \"id\" FROM ods.orders",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "ID", "targetTable": "dws.out", "targetColumn": "ID", "relation": "COPY", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "id", "targetTable": "dws.out", "targetColumn": "id", "relation": "COPY", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c19_spark_backticks_try_cast",
+      "category": "dialect_spark",
+      "dialect": "spark",
+      "sql": "INSERT INTO `dws`.`out` (`amt`) SELECT TRY_CAST(`o`.`raw_amt` AS DOUBLE) FROM `ods`.`orders` `o`",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "raw_amt", "targetTable": "dws.out", "targetColumn": "amt", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c20_hive_cte_masking",
+      "category": "dialect_hive",
+      "dialect": "hive",
+      "sql": "WITH s AS (SELECT MD5(email) AS email_h FROM ods.users) INSERT INTO dws.out (email_h) SELECT email_h FROM s",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.users", "sourceColumn": "email", "targetTable": "dws.out", "targetColumn": "email_h", "relation": "TRANSFORM", "maskingApplied": true}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "c21_tsql_brackets_case",
+      "category": "dialect_tsql",
+      "dialect": "tsql",
+      "sql": "INSERT INTO [dws].[out] ([flag]) SELECT CASE WHEN [o].[amt] > 0 THEN [o].[pos_flag] ELSE [o].[neg_flag] END FROM [ods].[orders] [o]",
+      "expectedStatus": "OK",
+      "expectedDirect": [
+        {"sourceTable": "ods.orders", "sourceColumn": "amt", "targetTable": "dws.out", "targetColumn": "flag", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "pos_flag", "targetTable": "dws.out", "targetColumn": "flag", "relation": "TRANSFORM", "maskingApplied": false},
+        {"sourceTable": "ods.orders", "sourceColumn": "neg_flag", "targetTable": "dws.out", "targetColumn": "flag", "relation": "TRANSFORM", "maskingApplied": false}
+      ],
+      "expectedIndirect": []
+    },
+    {
+      "id": "n01_malformed_syntax",
+      "category": "parser_boundary",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (id) SELECT FROM WHERE",
+      "expectedStatus": "ERROR",
+      "expectedDirect": [],
+      "expectedIndirect": []
+    },
+    {
+      "id": "n02_trailing_unrecognized_statement",
+      "category": "parser_boundary",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (id) SELECT id FROM ods.orders; NOT_A_VALID_SQL_COMMAND @@@",
+      "expectedStatus": "ERROR",
+      "expectedDirect": [],
+      "expectedIndirect": []
+    },
+    {
+      "id": "n03_unclosed_paren",
+      "category": "parser_boundary",
+      "dialect": "postgres",
+      "sql": "INSERT INTO dws.out (id) SELECT (id FROM ods.orders",
+      "expectedStatus": "ERROR",
+      "expectedDirect": [],
+      "expectedIndirect": []
+    },
+    {
+      "id": "n04_empty_sql",
+      "category": "parser_boundary",
+      "dialect": "postgres",
+      "sql": "   ",
+      "expectedStatus": "ERROR",
+      "expectedDirect": [],
+      "expectedIndirect": []
+    },
+    {
+      "id": "n05_unsupported_dialect",
+      "category": "parser_boundary",
+      "dialect": "db2",
+      "sql": "SELECT id FROM ods.orders",
+      "expectedStatus": "ERROR",
+      "expectedDirect": [],
+      "expectedIndirect": []
+    }
+  ]
+}

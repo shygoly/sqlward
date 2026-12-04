@@ -41,6 +41,8 @@ async function main() {
     result = wasm.queryRobotImpact(payload);
   } else if (operation === "verifyInterop") {
     result = wasm.verifyInterop(payload);
+  } else if (operation === "retrieveContext") {
+    result = wasm.retrieveContext(payload);
   } else {
     throw new Error(`unsupported WASM worker operation: ${operation}`);
   }
