@@ -103,7 +103,7 @@ jobs:
         run: |
           SQLWARD_WASM_PATH="$PWD/native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" \
             node --test scripts/github-action/test/action.test.mjs
-      - name: Dogfood official GitHub Action (uses: ./) against live npm @szdatatalk/sqlward@0.3.2
+      - name: "Dogfood official GitHub Action against live npm @szdatatalk/sqlward@0.3.2"
         id: dogfood
         uses: ./
         with:
