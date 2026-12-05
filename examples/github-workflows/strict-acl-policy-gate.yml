@@ -1,0 +1,37 @@
+# Scenario 3: Strict Table & Transitive Column-ACL Compliance Gate
+# Copy this file to `.github/workflows/sqlward-strict-acl.yml` and commit a
+# `sqlward-policy.json` (see `sqlward-policy.example.json` in this folder).
+#
+# Enforces fail-closed catalog verification in CI:
+#   - Blocks queries referencing unregistered tables (`POLICY_DENIED_UNRESOLVED_RELATION`)
+#   - Blocks direct AND transitive (through views/CTEs) access to labeled PII/COMPENSATION columns
+#   - Blocks writes, DDL, dynamic SQL, and unapproved functions
+
+name: SqlWard Strict Table & Column ACL Gate
+
+on:
+  pull_request:
+    paths:
+      - "sql/**"
+      - "sqlward-policy.json"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  strict-acl-gate:
+    name: M6 Strict Table & Transitive Column ACL Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run SqlWard Strict Policy Gate
+        uses: shygoly/sqlward@v1
+        with:
+          sql-paths: sql/
+          dialect: postgres
+          # Providing policy-snapshot automatically enables strict relation & column-ACL enforcement
+          policy-snapshot: sqlward-policy.json
+          fail-on-policy-deny: "true"
+          comment-pr: "true"

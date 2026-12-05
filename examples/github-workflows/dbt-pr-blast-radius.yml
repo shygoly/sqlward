@@ -1,0 +1,74 @@
+# Scenario 2: dbt PR Column-Level Lineage Diff & Downstream Blast Radius Gate
+# Copy this file to `.github/workflows/sqlward-dbt-pr-gate.yml` in your dbt repository.
+#
+# Compares base vs. head dbt `manifest.json` offline in WASM (no warehouse run needed),
+# posts a sticky PR comment listing added/removed models, column-level lineage edge changes,
+# and impacted downstream models with minimum hop counts, and gates on blast radius or completeness.
+
+name: SqlWard dbt PR Lineage & Blast Radius
+
+on:
+  pull_request:
+    paths:
+      - "models/**"
+      - "macros/**"
+      - "dbt_project.yml"
+      - "target/manifest.json"
+
+permissions:
+  contents: read
+  pull-requests: write # Enables sticky PR blast-radius comment
+
+jobs:
+  dbt-lineage-gate:
+    name: Offline dbt Lineage Diff & Impact
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+
+      # Optional: if your repo does not commit target/manifest.json, compile offline or download
+      # your production manifest artifact from main:
+      #
+      # - name: Compile head manifest (no warehouse execution)
+      #   run: dbt parse # or `dbt compile`
+      #
+      # - name: Download base manifest from main branch artifact / object store
+      #   run: |
+      #     mkdir -p base-target
+      #     cp path/to/prod/manifest.json base-target/manifest.json
+
+      - name: Run SqlWard Offline dbt Diff & Blast Radius Gate
+        id: sqlward
+        uses: shygoly/sqlward@v1
+        with:
+          manifest: target/manifest.json
+          catalog: target/catalog.json
+          # Remove base-manifest if you only want single-snapshot completeness gating
+          base-manifest: base-target/manifest.json
+          base-catalog: base-target/catalog.json
+          analyze-sql: "true"
+          dbt-batch-size: "50"
+          max-impact-hops: "6"
+          # Set to "true" to block merge when protected_decision_allowed is false
+          fail-on-incomplete: "true"
+          comment-pr: "true"
+          report-path: sqlward-dbt-report.json
+
+      - name: Warn when PR impacts > 5 downstream models
+        if: always()
+        env:
+          IMPACTED: ${{ steps.sqlward.outputs.impacted-node-count }}
+          SNAPSHOT_ID: ${{ steps.sqlward.outputs.snapshot-id }}
+        run: |
+          echo "Snapshot: ${SNAPSHOT_ID} | Impacted downstream nodes: ${IMPACTED}"
+          if [ "${IMPACTED:-0}" -gt 5 ]; then
+            echo "::warning::High blast radius (${IMPACTED} downstream dbt models impacted) — Data Owner review recommended."
+          fi
+
+      - name: Upload structured JSON lineage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlward-dbt-report
+          path: sqlward-dbt-report.json

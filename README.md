@@ -1,5 +1,9 @@
 # SqlWard
 
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-SqlWard%20SQL%20Lineage%20%26%20Security%20Gate-blue?logo=github)](https://github.com/marketplace/actions/sqlward-sql-lineage-security-gate)
+[![npm](https://img.shields.io/npm/v/@szdatatalk/sqlward?label=%40szdatatalk%2Fsqlward)](https://www.npmjs.com/package/@szdatatalk/sqlward)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
+
 Offline, deterministic, evidence-aware column-level SQL lineage and security
 guardrail engine — **100% Pure Rust + WebAssembly (`v0.3.2`, zero Python
 runtime)**.
@@ -110,35 +114,99 @@ const decision = sw.evaluatePolicy({
 
 ### 3. Official GitHub Action (PR Lineage Diff & SQL Security Gate)
 
-Add offline dbt blast-radius diffing and M6 SQL security guardrails to any repository — zero database credentials, zero Python setup:
+Available on [GitHub Marketplace](https://github.com/marketplace/actions/sqlward-sql-lineage-security-gate) as `shygoly/sqlward@v1` — zero database connections, zero credentials, zero Python setup, runs purely offline in WebAssembly.
+
+#### Scenario A: Zero-Config SQL Security Gate ([`sql-security-gate.yml`](examples/github-workflows/sql-security-gate.yml))
+
+Blocks destructive writes (`DELETE`/`UPDATE`/`INSERT`/`MERGE`), DDL (`DROP`/`TRUNCATE`), dynamic SQL (`EXECUTE`/`PREPARE`), locking hints, and disallowed functions:
 
 ```yaml
-name: SqlWard PR Gate
-on: [pull_request]
+name: SqlWard SQL Security Gate
+on:
+  pull_request:
+    paths: ["sql/**", "queries/**"]
 
 permissions:
   contents: read
-  pull-requests: write # enables sticky PR summary comments
+  pull-requests: write # enables sticky PR summary comment
 
 jobs:
-  sqlward:
+  sql-guardrail:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: shygoly/sqlward@v1 # or pin to a specific release tag such as @v0.3.3
+      - uses: shygoly/sqlward@v1
         with:
-          manifest: target/manifest.json
-          catalog: target/catalog.json
-          # Optional: compare against base branch manifest for downstream blast radius
-          base-manifest: base-target/manifest.json
-          # Optional: scan .sql files with M6 security guardrails
-          sql-paths: sql/
-          dialect: postgres
+          sql-paths: |
+            sql/
+            queries/
+          dialect: postgres # postgres | mysql | doris | starrocks | oracle | spark | hive | tsql
           policy-profile: read-only
 ```
 
-Key inputs: `manifest`, `catalog`, `run-results`, `base-manifest`, `base-catalog`, `sql-paths`, `dialect`, `policy-profile`, `policy-snapshot`, `fail-on-incomplete`, `fail-on-policy-deny`, `comment-pr`. See [action.yml](action.yml) for all inputs and outputs (`status`, `snapshot-id`, `evidence-id`, `impacted-node-count`, `sql-denied-count`).
+#### Scenario B: dbt PR Lineage Diff & Downstream Blast Radius ([`dbt-pr-blast-radius.yml`](examples/github-workflows/dbt-pr-blast-radius.yml))
+
+Compares base vs. head `manifest.json` offline, posts a sticky PR comment listing added/removed models, column-level edge changes, and impacted downstream nodes with minimum hop counts:
+
+```yaml
+name: SqlWard dbt PR Lineage & Blast Radius
+on:
+  pull_request:
+    paths: ["models/**", "macros/**", "target/manifest.json"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  dbt-lineage-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: sqlward
+        uses: shygoly/sqlward@v1
+        with:
+          manifest: target/manifest.json
+          catalog: target/catalog.json
+          base-manifest: base-target/manifest.json
+          base-catalog: base-target/catalog.json
+          fail-on-incomplete: "true"
+          max-impact-hops: "6"
+      - if: always()
+        env:
+          IMPACTED: ${{ steps.sqlward.outputs.impacted-node-count }}
+        run: |
+          if [ "${IMPACTED:-0}" -gt 5 ]; then
+            echo "::warning::High blast radius (${IMPACTED} downstream models impacted)"
+          fi
+```
+
+#### Scenario C: Strict Table & Transitive Column-ACL Gate ([`strict-acl-policy-gate.yml`](examples/github-workflows/strict-acl-policy-gate.yml))
+
+Commit a [`sqlward-policy.json`](examples/github-workflows/sqlward-policy.example.json) to enforce fail-closed table registration and direct + transitive (through views/CTEs) `PII`/`COMPENSATION` column ACLs:
+
+```yaml
+      - uses: shygoly/sqlward@v1
+        with:
+          sql-paths: sql/
+          dialect: postgres
+          policy-snapshot: sqlward-policy.json
+```
+
+#### Key Inputs & Outputs
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `manifest` / `catalog` / `run-results` | `""` | Head dbt artifacts for offline `analyzeDbtBatched` |
+| `base-manifest` / `base-catalog` | `""` | Base dbt artifacts for `diffDbt` + `impactDbt` blast radius |
+| `sql-paths` | `""` | Comma/newline-separated `.sql` files or directories for M6 policy scan |
+| `dialect` | `postgres` | SQL dialect (`postgres`, `mysql`, `doris`, `starrocks`, `oracle`, `spark`, `hive`, `tsql`) |
+| `policy-profile` | `read-only` | Built-in M6 profile (`read-only` or `analysis`) |
+| `policy-snapshot` | `""` | Custom M6 `PolicySnapshot` JSON (enables strict relation & column-ACL enforcement) |
+| `fail-on-incomplete` / `fail-on-policy-deny` | `false` / `true` | Fail check on dbt completeness gaps or M6 policy denials |
+| `comment-pr` | `true` | Create/update sticky PR comment (`<!-- sqlward-pr-gate -->`) |
+
+**Outputs**: `status` (`PASS`/`FAIL`), `snapshot-id`, `evidence-id`, `protected-decision-allowed`, `node-count`, `inferred-edge-count`, `impacted-node-count`, `sql-denied-count`, `report-path`. See [action.yml](action.yml) for the complete specification.
 
 ### 4. TypeScript HTTP SDK (`@szdatatalk/sqlward-sdk`) & Glue (`@szdatatalk/sqlward-glue`)
 
@@ -162,6 +230,7 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
 - `docs/architecture/` — architecture baseline and naming ADRs.
 - `action.yml` & `scripts/github-action/` — official Composite GitHub Action
   (dbt lineage diff, blast-radius PR comments, and M6 SQL security gate).
+- `examples/github-workflows/` — copy-paste workflow templates and strict column-ACL policy example.
 - `scripts/generate-sbom.mjs` — zero-dependency CycloneDX 1.5 SBOM generator.
 
 ## Security

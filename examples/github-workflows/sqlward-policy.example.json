@@ -1,0 +1,38 @@
+{
+  "policyId": "ci-strict-acl-v1",
+  "policyVersion": "1.0.0",
+  "profile": "read-only",
+  "allowMultipleStatements": false,
+  "allowWriteStatements": false,
+  "allowUnknownFunctions": false,
+  "allowUnknownRelations": false,
+  "deniedLabels": ["PII", "COMPENSATION"],
+  "enforceColumnAcl": true,
+  "relations": {
+    "hr.employees": {
+      "kind": "table",
+      "sensitivityLabels": [],
+      "columns": ["id", "dept", "ssn", "salary"],
+      "columnLabels": {
+        "ssn": ["PII"],
+        "salary": ["COMPENSATION"]
+      }
+    },
+    "ods.orders": {
+      "kind": "table",
+      "sensitivityLabels": [],
+      "columns": ["order_id", "customer_id", "amount", "created_at"],
+      "columnLabels": {}
+    },
+    "vw.emp_public": {
+      "kind": "view",
+      "sensitivityLabels": [],
+      "viewSql": "SELECT e.id, e.dept FROM hr.employees e"
+    },
+    "vw.emp_tax_alias": {
+      "kind": "view",
+      "sensitivityLabels": [],
+      "viewSql": "SELECT e.id, e.ssn AS tax_key FROM hr.employees e"
+    }
+  }
+}

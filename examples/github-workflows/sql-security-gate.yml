@@ -1,0 +1,40 @@
+# Scenario 1: Zero-Config SQL Security Gate for Pull Requests
+# Copy this file to `.github/workflows/sqlward-sql-gate.yml` in your repository.
+#
+# Blocks destructive writes (DELETE/UPDATE/INSERT/MERGE), DDL (DROP/TRUNCATE/ALTER),
+# dynamic SQL (EXECUTE/PREPARE), locking hints, and disallowed functions offline in WASM.
+# Zero database credentials, zero Python setup.
+
+name: SqlWard SQL Security Gate
+
+on:
+  pull_request:
+    paths:
+      - "sql/**"
+      - "queries/**"
+
+permissions:
+  contents: read
+  pull-requests: write # Allows posting/updating a single sticky PR summary comment
+
+jobs:
+  sql-guardrail:
+    name: Offline M6 SQL Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run SqlWard Offline SQL Guardrail
+        id: sqlward
+        uses: shygoly/sqlward@v1
+        with:
+          # Comma- or newline-separated directories or .sql file paths
+          sql-paths: |
+            sql/
+            queries/
+          # Supported: postgres, mysql, doris, starrocks, oracle, spark, hive, tsql
+          dialect: postgres
+          # Built-in profiles: read-only | analysis
+          policy-profile: read-only
+          fail-on-policy-deny: "true"
+          comment-pr: "true"
