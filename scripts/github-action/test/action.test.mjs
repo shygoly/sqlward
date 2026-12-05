@@ -38,6 +38,7 @@ test("GitHub Action: dbt manifest + base/head diff + downstream blast radius + o
     assert.ok(existingModelIds.length >= 1, "golden manifest must contain at least one model");
     const parentId = existingModelIds[0];
     const parentNode = headManifest.nodes[parentId];
+    parentNode.compiled_code += " /* SQL text changed */";
     const addedId = "model.analytics.mart_revenue_summary";
     headManifest.nodes[addedId] = {
       ...structuredClone(parentNode),
@@ -88,6 +89,9 @@ test("GitHub Action: dbt manifest + base/head diff + downstream blast radius + o
     assert.match(report.dbt.snapshot_id, /^sha256:[0-9a-f]{64}$/);
     assert.match(report.dbt.evidence_id, /^sha256:[0-9a-f]{64}$/);
     assert.ok(report.diff.added_nodes.includes(addedId));
+    assert.ok(report.diff.modified_nodes.some(node => node.unique_id === parentId));
+    assert.ok(report.diff.impacted_nodes.some(node => node.node === addedId));
+    assert.ok(markdown.includes("Compiled SQL changed"));
     assert.ok(markdown.includes("<!-- sqlward-pr-gate -->"));
     assert.ok(markdown.includes(addedId));
 

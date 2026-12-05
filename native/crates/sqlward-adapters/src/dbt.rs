@@ -264,7 +264,16 @@ pub struct DbtDiffRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModifiedDbtNode {
+    pub unique_id: String,
+    pub before_sha256: String,
+    pub after_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbtSnapshotDiff {
+    #[serde(default)]
+    pub modified_nodes: Vec<ModifiedDbtNode>,
     pub contract_version: String,
     pub operation: String,
     pub base_snapshot_id: String,
@@ -1329,7 +1338,29 @@ pub fn diff_dbt_snapshots(base: &DbtProjectSnapshot, head: &DbtProjectSnapshot) 
     let base_inf: BTreeSet<DbtInferredEdge> = base.edges.inferred.iter().cloned().collect();
     let head_inf: BTreeSet<DbtInferredEdge> = head.edges.inferred.iter().cloned().collect();
 
+    let previous: BTreeMap<_, _> = base
+        .nodes
+        .iter()
+        .filter_map(|node| Some((&node.unique_id, node.compiled_sql_sha256.as_ref()?)))
+        .collect();
+    let mut modified_nodes = Vec::new();
+    for node in &head.nodes {
+        if let (Some(&before), Some(after)) =
+            (previous.get(&node.unique_id), &node.compiled_sql_sha256)
+        {
+            if before != after {
+                modified_nodes.push(ModifiedDbtNode {
+                    unique_id: node.unique_id.clone(),
+                    before_sha256: before.clone(),
+                    after_sha256: after.clone(),
+                });
+            }
+        }
+    }
+    modified_nodes.sort_by(|a, b| a.unique_id.cmp(&b.unique_id));
+
     DbtSnapshotDiff {
+        modified_nodes,
         contract_version: DBT_CONTRACT_VERSION.into(),
         operation: "diff".into(),
         base_snapshot_id: base.snapshot_id.clone(),

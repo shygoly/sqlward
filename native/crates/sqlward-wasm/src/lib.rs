@@ -51,7 +51,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::slice;
 use wasm_bindgen::prelude::*;
 
-pub const WASM_VERSION: &str = "0.3.3";
+pub const WASM_VERSION: &str = "0.4.0";
 pub const MAX_WASM_INPUT_BYTES: usize = 1_048_576; // 1 MiB ceiling for single-SQL WASM payloads
 pub const MAX_WASM_DBT_INPUT_BYTES: usize = 8 * 1_048_576; // 8 MiB ceiling for slimmed/batched dbt payloads
 
@@ -924,6 +924,16 @@ pub unsafe extern "C" fn sw_wasm_robot_impact(ptr: *const u8, len: usize) -> i32
 pub unsafe extern "C" fn sw_wasm_interop_verify(ptr: *const u8, len: usize) -> i32 {
     run_single_json(ptr, len, |s| {
         dispatch_adapter_bounded::<EntitlementVerifyRequest, _, _>(s, verify_local_entitlement)
+    })
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_query_facts(ptr: *const u8, len: usize) -> i32 {
+    use sqlward_adapter_polyglot::query_review::{query_facts, QueryRequest};
+    run_single_json(ptr, len, |s| {
+        dispatch_adapter_bounded::<QueryRequest, _, _>(s, query_facts)
     })
 }
 

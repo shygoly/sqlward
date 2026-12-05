@@ -14,9 +14,11 @@ import {
   MAX_WASM_DBT_INPUT_BYTES,
 } from "../index.js";
 
-test("v0.3.3 pure-Rust WASM contract is promoted and bounds are declared", () => {
+const packageVersion = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url))).version;
+
+test("pure-Rust WASM contract is promoted and bounds are declared", () => {
   assert.equal(PROMOTED, true);
-  assert.equal(CONTRACT_VERSION, "0.3.3");
+  assert.equal(CONTRACT_VERSION, packageVersion);
   assert.equal(MAX_WASM_INPUT_BYTES, 1_048_576);
   assert.equal(MAX_WASM_DBT_INPUT_BYTES, 8 * 1_048_576);
 });
@@ -59,7 +61,7 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   assert.equal(wasm.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
 
   const info = wasm.versionInfo();
-  assert.equal(info.version, "0.3.3");
+  assert.equal(info.version, packageVersion);
   assert.equal(info.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
   assert.equal(info.sqlParseInWasm, true);
   assert.equal(info.pythonRequired, false);
@@ -244,6 +246,35 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   const dbtDiff = wasm.diffDbt({ base: dbtSnap, head: batchedSnap });
   assert.equal(dbtDiff.operation, "diff");
   assert.equal(dbtDiff.added_nodes.length, 0);
+  assert.deepEqual(dbtDiff.modified_nodes, []);
+  const modelId = "model.p.eph_clean";
+  for (const [before, after] of [
+    ["amount / id", "amount * id"],
+    ["amount FROM raw.orders WHERE id > 100", "amount FROM raw.orders WHERE id > 1000"],
+  ]) {
+    const snapshot = (expr) => {
+      const manifest = structuredClone(fullDbtManifest);
+      manifest.nodes[modelId].compiled_code = expr.includes("FROM")
+        ? `SELECT ${expr}` : `SELECT ${expr} AS net FROM raw.orders`;
+      return wasm.analyzeDbt({ manifest, analyzeSql: true });
+    };
+    const delta = wasm.diffDbt({ base: snapshot(before), head: snapshot(after) });
+    assert.deepEqual(delta.modified_nodes.map(n => n.unique_id), [modelId]);
+    assert.notEqual(delta.modified_nodes[0].before_sha256, delta.modified_nodes[0].after_sha256);
+    assert.deepEqual(delta.added_inferred_edges, []);
+    assert.deepEqual(delta.removed_inferred_edges, []);
+  }
+  const counted = wasm.parseColumn({ dialect: "postgres",
+    sql: "INSERT INTO mart.o(v) SELECT COUNT(*) FROM raw.orders WHERE paid" });
+  assert.equal(counted.status, "OK");
+  const countEdges = counted.statements[0].edges;
+  assert.ok(countEdges.some(e => e.sourceTable === "raw.orders" && e.sourceColumn === "*" && e.relation === "ROWSET"));
+  assert.ok(countEdges.some(e => e.sourceColumn === "paid" && e.relation === "FILTER"));
+  const downstream = wasm.impactDownstream(countEdges, "raw.orders", "*");
+  assert.ok(downstream.hits.some(hit => hit.table === "mart.o" && hit.column === "v"));
+  const ambiguous = wasm.parseColumn({ dialect: "postgres",
+    sql: "INSERT INTO mart.o(v) SELECT id FROM raw.orders o JOIN raw.clients c ON o.cid=c.id" });
+  assert.equal(ambiguous.status, "INCONCLUSIVE");
   const dbtImpact = wasm.impactDbt({
     snapshot: dbtSnap,
     origin_node: "source.p.raw.orders",

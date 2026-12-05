@@ -1,5 +1,6 @@
+import { runQueryReview, extractQueryCandidate } from "./query-review.js";
 /**
- * Offline Node & WASM runtime SDK (`@szdatatalk/sqlward`, v0.3.3).
+ * Offline Node & WASM runtime SDK (`@szdatatalk/sqlward`, v0.4.0).
  *
  * Zero Python dependency, zero compiler required at runtime, zero network access.
  * Executes `sqlward_wasm.wasm` directly in-process or inside a terminable
@@ -15,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 export const PROMOTED = true;
-export const CONTRACT_VERSION = "0.3.3";
+export const CONTRACT_VERSION = "0.4.0";
 export const MAX_WASM_INPUT_BYTES = 1_048_576;
 export const MAX_WASM_DBT_INPUT_BYTES = 8 * 1_048_576;
 
@@ -557,6 +558,12 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     },
     verifyInterop(request) {
       return callSingleJson(ex.sw_wasm_interop_verify, request);
+    },
+    reviewQuery(request) {
+      return runQueryReview(request, payload => callSingleJson(ex.sw_wasm_query_facts, payload));
+    },
+    extractQueryCandidate(request) {
+      return extractQueryCandidate(request, payload => callSingleJson(ex.sw_wasm_query_facts, payload));
     },
     retrieveContext(request) {
       return callSingleJson(ex.sw_wasm_context_retrieve, request);

@@ -119,6 +119,7 @@ function formatEdgeSummary(edge) {
 
 function collectChangedOriginNodes(diff) {
   const origins = new Set();
+  for (const n of diff.modified_nodes || []) origins.add(n.unique_id);
   for (const n of diff.added_nodes || []) origins.add(n);
   for (const e of diff.added_declared_edges || []) {
     if (e.to_node) origins.add(e.to_node);
@@ -128,10 +129,10 @@ function collectChangedOriginNodes(diff) {
     if (e.to_node) origins.add(e.to_node);
   }
   for (const e of diff.added_inferred_edges || []) {
-    if (e.model_id) origins.add(e.model_id);
+    if (e.to_node) origins.add(e.to_node);
   }
   for (const e of diff.removed_inferred_edges || []) {
-    if (e.model_id) origins.add(e.model_id);
+    if (e.to_node) origins.add(e.to_node);
   }
   return [...origins].sort((a, b) => a.localeCompare(b));
 }
@@ -182,6 +183,14 @@ export function renderMarkdownReport(report) {
     lines.push(`| Removed Inferred Column Edges | \`${diff.removed_inferred_edges.length}\` |`);
     lines.push(`| Impacted Downstream Nodes | \`${diff.impacted_nodes.length}\` |`);
     lines.push("");
+
+    if (diff.modified_nodes?.length) {
+      lines.push(`Compiled SQL changed in ${diff.modified_nodes.length} model(s). Review the SQL diff.`, "");
+      for (const node of diff.modified_nodes.slice(0, MAX_DISPLAY_ITEMS)) {
+        lines.push(`- \`${node.unique_id}\` (\`${node.before_sha256}\` → \`${node.after_sha256}\`)`);
+      }
+      lines.push("");
+    }
 
     if (diff.added_nodes.length > 0) {
       lines.push("<details><summary>Added Nodes</summary>");
@@ -462,7 +471,18 @@ export async function runGate({ env = process.env, cwd = process.cwd(), sqlwardM
     );
 
     const diff = wasm.diffDbt({ base: baseSnapshot, head: headSnapshot });
-    const headNodeIds = new Set((headSnapshot.nodes || []).map((n) => n.node_id));
+    // Previously published runtimes expose the SQL digests on snapshots only.
+    if (!Array.isArray(diff.modified_nodes)) {
+      const prior = new Map(baseSnapshot.nodes.map(n => [n.unique_id, n.compiled_sql_sha256]));
+      diff.modified_nodes = [];
+      for (const { unique_id, compiled_sql_sha256: after } of headSnapshot.nodes) {
+        const before = prior.get(unique_id);
+        if (before && after && before !== after) {
+          diff.modified_nodes.push({ unique_id, before_sha256: before, after_sha256: after });
+        }
+      }
+    }
+    const headNodeIds = new Set((headSnapshot.nodes || []).map((n) => n.unique_id));
     const changedOrigins = collectChangedOriginNodes(diff).filter((id) => headNodeIds.has(id));
 
     const minHopByNode = new Map();
@@ -495,6 +515,7 @@ export async function runGate({ env = process.env, cwd = process.cwd(), sqlwardM
       removed_declared_edges: diff.removed_declared_edges || [],
       added_inferred_edges: diff.added_inferred_edges || [],
       removed_inferred_edges: diff.removed_inferred_edges || [],
+      modified_nodes: diff.modified_nodes || [],
       changed_origin_nodes: changedOrigins,
       impacted_nodes: impactedNodes,
     };

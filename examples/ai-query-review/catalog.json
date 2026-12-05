@@ -1,0 +1,19 @@
+{
+  "version": "demo-v1",
+  "relations": {
+    "orders": {"columns":["id","paid","state","paid_at"], "primaryKey":["id"], "partitionKeys":["paid_at"]},
+    "items": {"columns":["id","order_id"], "primaryKey":["id"]},
+    "visits": {"columns":["id","patient_id","kind","admitted","discharged"], "primaryKey":["id"]},
+    "diagnoses": {"columns":["visit_id","code"]}
+  },
+  "relationships":[
+    {"left":{"table":"orders","column":"id"},"right":{"table":"items","column":"order_id"},"cardinality":"one-to-many"},
+    {"left":{"table":"visits","column":"id"},"right":{"table":"diagnoses","column":"visit_id"},"cardinality":"one-to-many"}
+  ],
+  "metrics":[
+    {"id":"paid_amount","baseTable":"orders","grain":"paid order","dialect":"postgres","sql":"SELECT SUM(paid) FROM orders WHERE state = 'paid'"},
+    {"id":"paid_orders","baseTable":"orders","grain":"distinct order ID","dialect":"postgres","sql":"SELECT COUNT(DISTINCT id) FROM orders WHERE state = 'paid'"},
+    {"id":"inpatient_visits","baseTable":"visits","grain":"distinct inpatient visit ID","dialect":"postgres","sql":"SELECT COUNT(DISTINCT id) FROM visits WHERE kind = 'inpatient'"},
+    {"id":"inpatient_people","baseTable":"visits","grain":"distinct inpatient patient ID","dialect":"postgres","sql":"SELECT COUNT(DISTINCT patient_id) FROM visits WHERE kind = 'inpatient'"}
+  ]
+}

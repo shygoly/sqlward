@@ -5,7 +5,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 
 Offline, deterministic, evidence-aware column-level SQL lineage and security
-guardrail engine — **100% Pure Rust + WebAssembly (`v0.3.2`, zero Python
+guardrail engine — **100% Pure Rust + WebAssembly (`v0.4.0`, zero Python
 runtime)**.
 
 > **Apache-2.0 Open Source · Zero SQL Execution · Zero Python Dependency**
@@ -31,6 +31,8 @@ runtime)**.
   - `control-plane-interop/v1` — allowlist-sanitized telemetry and offline HMAC-SHA256 entitlement verification
 - **Read-only MCP server (`sqlward mcp-stdio`)** and **HTTP API (`sqlward serve`)**
   with bounded worker isolation.
+
+Review AI-generated metric SQL with `reviewQuery` (WASM or MCP). See the [question-answering example](examples/ai-query-review/README.md) for join grain, metric contracts, repair feedback and catalog candidates.
 
 ## Quick start
 
@@ -229,6 +231,10 @@ Commit a [`sqlward-policy.json`](examples/github-workflows/sqlward-policy.exampl
 | `comment-pr` | `true` | Create/update sticky PR comment (`<!-- sqlward-pr-gate -->`) |
 
 **Outputs**: `status` (`PASS`/`FAIL`), `snapshot-id`, `evidence-id`, `protected-decision-allowed`, `node-count`, `inferred-edge-count`, `impacted-node-count`, `sql-denied-count`, `report-path`. See [action.yml](action.yml) for the complete specification.
+
+For an existing dbt model with compiled SQL in both snapshots, `modified_nodes` lists its ID and before/after SQL digests when the text changes. This flags formulas and thresholds for review even when the dependency edges are identical. Formatting edits can also change the digest.
+
+For a direct `COUNT(*)` projection over physical tables, column lineage emits an indirect `ROWSET` edge with source column `*`. Query downstream impact with the source relation and `*` to trace row-count consumers. A `WHERE` predicate contributes separate `FILTER` edges.
 
 ### 4. TypeScript HTTP SDK (`@szdatatalk/sqlward-sdk`) & Glue (`@szdatatalk/sqlward-glue`)
 

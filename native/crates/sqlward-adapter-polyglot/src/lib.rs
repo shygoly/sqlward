@@ -6,6 +6,7 @@
 pub mod column_deps;
 mod insert_lineage;
 pub mod policy_facts;
+pub mod query_review;
 
 pub use column_deps::{extract_statement_column_deps, ColumnAclCatalog, ColumnDepExtraction};
 pub use policy_facts::{
@@ -20,7 +21,7 @@ use sqlward_ir::{IrDocument, IrStatement, UnsupportedNode};
 use sqlward_lineage::ExpectedEdge;
 use thiserror::Error;
 
-pub const ADAPTER_VERSION: &str = "0.3.2";
+pub const ADAPTER_VERSION: &str = "0.4.0";
 pub const UPSTREAM_PIN: &str = "polyglot-sql@0.14.4";
 pub const MAX_DEFAULT_SQL_BYTES: usize = 2_000_000;
 pub const MAX_DEFAULT_AST_NODES: usize = 50_000;

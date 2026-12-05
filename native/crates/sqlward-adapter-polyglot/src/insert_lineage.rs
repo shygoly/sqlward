@@ -1343,6 +1343,7 @@ fn projection_edges(
 
     // Expand stars into virtual projection list aligned to target_cols.
     let mut expanded: Vec<(usize, Vec<(String, String, bool, bool)>, bool)> = Vec::new();
+    let mut row_counts = BTreeSet::new();
     let mut logical_idx = 0usize;
     for proj in &select.expressions {
         if is_star(proj) {
@@ -1356,6 +1357,14 @@ fn projection_edges(
                 logical_idx += 1;
             }
         } else {
+            let expr = match proj {
+                Expression::Alias(alias) => &alias.this,
+                expr => expr,
+            };
+            if matches!(expr, Expression::Count(count) if (count.star || count.this.as_ref().is_some_and(is_star)) && count.filter.is_none())
+            {
+                row_counts.insert(logical_idx);
+            }
             let (_out, sources, transform) =
                 projection_sources(proj, scope, subcols, dialect, opts);
             expanded.push((logical_idx, sources, transform));
@@ -1376,6 +1385,15 @@ fn projection_edges(
             continue;
         };
         let tgt_disp = display_ident(tgt_col, dialect, colliding_lowers);
+        if row_counts.contains(&idx)
+            && !scope.relations().is_empty()
+            && scope.relations().iter().all(|rel| rel.as_written.is_some())
+        {
+            for rel in scope.relations() {
+                edges.push(indirect_edge(&rel.fqn, "*", target, &tgt_disp, "ROWSET"));
+            }
+            continue;
+        }
         if sources.is_empty() {
             notes.push(format!("no_sources_for_target:{tgt_disp}"));
             unresolved = true;
