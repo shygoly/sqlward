@@ -7,6 +7,7 @@ members = [
     "crates/sqlward-adapter-polyglot",
     "crates/sqlward-policy",
     "crates/sqlward-adapters",
+    "crates/sqlward-semantic",
     "crates/sqlward-worker",
     "crates/sqlward-cli",
     "crates/sqlward-wasm",
@@ -19,6 +20,7 @@ default-members = [
     "crates/sqlward-adapter-polyglot",
     "crates/sqlward-policy",
     "crates/sqlward-adapters",
+    "crates/sqlward-semantic",
     "crates/sqlward-worker",
     "crates/sqlward-cli",
     "crates/sqlward-wasm",
@@ -41,6 +43,7 @@ sqlward-lineage = { path = "crates/sqlward-lineage" }
 sqlward-adapter-polyglot = { path = "crates/sqlward-adapter-polyglot" }
 sqlward-policy = { path = "crates/sqlward-policy" }
 sqlward-adapters = { path = "crates/sqlward-adapters" }
+sqlward-semantic = { path = "crates/sqlward-semantic" }
 sqlward-worker = { path = "crates/sqlward-worker" }
 
 # Keep workspace release fast and compact for both native CLI and wasm32 (avoids LLVM opt-level=3 stalls on large AST matches).
