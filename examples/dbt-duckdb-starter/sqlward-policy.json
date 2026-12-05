@@ -1,0 +1,33 @@
+{
+  "policyId": "dbt-duckdb-starter-policy-v1",
+  "policyVersion": "1.0.0",
+  "profile": "read-only",
+  "allowMultipleStatements": false,
+  "allowWriteStatements": false,
+  "allowUnknownFunctions": false,
+  "allowUnknownRelations": false,
+  "deniedLabels": ["PII", "COMPENSATION"],
+  "enforceColumnAcl": true,
+  "relations": {
+    "main.mart_daily_revenue": {
+      "kind": "table",
+      "sensitivityLabels": [],
+      "columns": ["order_date", "order_count", "total_net_revenue"],
+      "columnLabels": {}
+    },
+    "main.stg_orders": {
+      "kind": "view",
+      "sensitivityLabels": [],
+      "columns": ["order_id", "customer_id", "order_date", "gross_amount", "discount_amount", "net_amount"],
+      "columnLabels": {}
+    },
+    "raw.customers": {
+      "kind": "table",
+      "sensitivityLabels": [],
+      "columns": ["customer_id", "segment", "ssn"],
+      "columnLabels": {
+        "ssn": ["PII"]
+      }
+    }
+  }
+}

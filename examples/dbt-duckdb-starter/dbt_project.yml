@@ -1,0 +1,17 @@
+name: "sqlward_duckdb_starter"
+version: "1.0.0"
+config-version: 2
+
+profile: "sqlward_duckdb"
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  sqlward_duckdb_starter:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

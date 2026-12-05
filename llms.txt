@@ -8,6 +8,7 @@
 - npm Zero-compile MCP stdio server: `@szdatatalk/sqlward-mcp` (`npx -y @szdatatalk/sqlward-mcp`)
 - npm Native CLI glue: `@szdatatalk/sqlward-glue`
 - npm TypeScript HTTP SDK: `@szdatatalk/sqlward-sdk`
+- Agent Skill one-line install (`skills.sh`): `npx skills add shygoly/sqlward`
 - Context7 Library ID: `/shygoly/sqlward`
 - GitHub Marketplace Action: `shygoly/sqlward@v1` (`https://github.com/marketplace/actions/sqlward-sql-lineage-security-gate`)
 - Native CLI / HTTP / MCP binary: `sqlward` (Rust workspace in `native/`)
@@ -102,6 +103,7 @@ const impact = sw.impactDbt({ snapshot: headSnap, origin_node: "model.pkg.orders
 - [action.yml](action.yml): Official GitHub Action inputs & outputs specification
 - [packages/wasm/index.d.ts](packages/wasm/index.d.ts): Full TypeScript types with inline JSDoc examples
 - [skills/sqlward-guardrail/SKILL.md](skills/sqlward-guardrail/SKILL.md): Reusable AI coding-agent skill
+- [examples/dbt-duckdb-starter/README.md](examples/dbt-duckdb-starter/README.md): Ready-to-fork dbt + DuckDB + SqlWard PR Gate + `.mcp.json` starter template
 - [examples/github-workflows/sql-security-gate.yml](examples/github-workflows/sql-security-gate.yml): Zero-config SQL PR gate
 - [examples/github-workflows/dbt-pr-blast-radius.yml](examples/github-workflows/dbt-pr-blast-radius.yml): dbt PR blast-radius diff workflow
 - [examples/github-workflows/strict-acl-policy-gate.yml](examples/github-workflows/strict-acl-policy-gate.yml): Strict table & transitive column-ACL gate

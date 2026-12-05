@@ -1,0 +1,64 @@
+name: SqlWard dbt + DuckDB PR Gate
+
+on:
+  pull_request:
+    paths:
+      - "models/**"
+      - "seeds/**"
+      - "sql/**"
+      - "sqlward-policy.json"
+      - "dbt_project.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write # enables sticky PR blast-radius & guardrail comment
+
+jobs:
+  sqlward-pr-gate:
+    name: Build DuckDB dbt artifacts & run SqlWard PR Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+
+      - name: Setup Python & install dbt-duckdb
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dbt-duckdb
+        run: pip install --quiet dbt-duckdb
+
+      - name: Build head dbt manifest & catalog locally in DuckDB (zero cloud warehouse)
+        run: |
+          dbt build --profiles-dir . --target ci
+          dbt docs generate --profiles-dir . --target ci
+
+      - name: Compile base branch manifest for PR blast-radius diff
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+          path: base-repo
+
+      - name: Generate base dbt manifest & catalog in DuckDB
+        if: github.event_name == 'pull_request'
+        working-directory: base-repo
+        run: |
+          dbt build --profiles-dir . --target ci
+          dbt docs generate --profiles-dir . --target ci
+
+      - name: Run SqlWard Offline Lineage Diff & Strict SQL ACL Gate
+        id: sqlward
+        uses: shygoly/sqlward@v1
+        with:
+          manifest: target/manifest.json
+          catalog: target/catalog.json
+          base-manifest: ${{ github.event_name == 'pull_request' && 'base-repo/target/manifest.json' || '' }}
+          base-catalog: ${{ github.event_name == 'pull_request' && 'base-repo/target/catalog.json' || '' }}
+          sql-paths: sql/
+          dialect: postgres
+          policy-snapshot: sqlward-policy.json
+          fail-on-incomplete: "true"
+          fail-on-policy-deny: "true"
+          comment-pr: "true"

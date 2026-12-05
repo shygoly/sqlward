@@ -3,6 +3,10 @@ name: sqlward-guardrail
 description: |
   Use `@szdatatalk/sqlward` (pure-Rust WebAssembly, zero Python, zero database connection) to perform offline column-level SQL lineage extraction (`parseColumn`), fail-closed SQL security & transitive PII/ACL gating (`evaluatePolicy`), and dbt project blast-radius diffing (`analyzeDbtBatched`, `diffDbt`, `impactDbt`).
   Trigger whenever generating or reviewing Text-to-SQL agents/tools, editing `.sql` scripts or migrations, modifying dbt models, or adding SQL/dbt CI guardrails in GitHub Actions.
+license: Apache-2.0
+metadata:
+  author: shygoly
+  version: "0.3.5"
 ---
 
 # SqlWard Offline SQL Lineage & Security Guardrail Skill

@@ -1,0 +1,18 @@
+version: 2
+
+models:
+  - name: stg_orders
+    description: "Cleaned orders with computed net_amount."
+    columns:
+      - name: order_id
+      - name: customer_id
+      - name: order_date
+      - name: gross_amount
+      - name: discount_amount
+      - name: net_amount
+  - name: mart_daily_revenue
+    description: "Daily net revenue summary."
+    columns:
+      - name: order_date
+      - name: order_count
+      - name: total_net_revenue

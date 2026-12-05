@@ -217,6 +217,10 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
 
 ### 5. Zero-Compile MCP Server (`@szdatatalk/sqlward-mcp`) & AI Agent Discovery
 
+- **One-line Agent Skill install (`skills.sh` — Claude Code / Cursor / Codex / Antigravity)**:
+  ```bash
+  npx skills add shygoly/sqlward
+  ```
 - **Zero-compile `npx` MCP stdio server** ([`packages/mcp/`](packages/mcp/)):
   ```json
   {
@@ -256,6 +260,7 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
 - `action.yml` & `scripts/github-action/` — official Composite GitHub Action
   (dbt lineage diff, blast-radius PR comments, and M6 SQL security gate).
 - `examples/github-workflows/` — copy-paste workflow templates and strict column-ACL policy example.
+- `examples/dbt-duckdb-starter/` — ready-to-fork dbt + DuckDB + `shygoly/sqlward@v1` + `.mcp.json` + `AGENTS.md` starter template.
 - `llms.txt` & `skills/sqlward-guardrail/SKILL.md` — machine-readable docs and reusable coding-agent skill.
 - `NOTICE` — Apache-2.0 attribution notice bundled in all npm packages and release archives.
 - `scripts/generate-sbom.mjs` — zero-dependency CycloneDX 1.5 SBOM generator.

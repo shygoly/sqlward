@@ -1,0 +1,13 @@
+sqlward_duckdb:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: target/dev.duckdb
+      schema: main
+      threads: 2
+    ci:
+      type: duckdb
+      path: target/ci.duckdb
+      schema: main
+      threads: 2

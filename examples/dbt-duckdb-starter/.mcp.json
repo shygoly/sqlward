@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sqlward": {
+      "command": "npx",
+      "args": ["-y", "@szdatatalk/sqlward-mcp"]
+    }
+  }
+}
