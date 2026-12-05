@@ -269,30 +269,25 @@ export interface SqlWardWasmInstance {
    * ```ts
    * const decision = sw.evaluatePolicy({
    *   dialect: "postgres",
-   *   sql: `
-   *     WITH base AS (SELECT cust_id, city, phone AS contact_key FROM ods.customers)
-   *     SELECT o.order_id, b.city
-   *     FROM ods.orders o
-   *     JOIN base b ON o.cust_id = b.cust_id
-   *     WHERE b.contact_key LIKE '138%'
-   *   `,
+   *   sql: "WITH c AS (SELECT id, dept, ssn AS ref_key FROM hr.employees) SELECT id, dept FROM c WHERE ref_key LIKE '320%'",
    *   snapshot: {
-   *     policyId: "pol-ai-readonly",
+   *     policyId: "pol-ro-pii",
    *     policyVersion: "1.0.0",
    *     profile: "read-only",
-   *     deniedLabels: ["PII"],
+   *     deniedLabels: ["PII", "COMPENSATION"],
+   *     allowedRoles: ["analyst"],
+   *     allowedTenants: ["tenant-a"],
    *     enforceColumnAcl: true,
    *     relations: {
-   *       "ods.orders": { kind: "table", sensitivityLabels: [], columns: ["order_id", "cust_id"] },
-   *       "ods.customers": {
+   *       "hr.employees": {
    *         kind: "table",
    *         sensitivityLabels: [],
-   *         columns: ["cust_id", "city", "phone"],
-   *         columnLabels: { phone: ["PII"] },
+   *         columns: ["id", "dept", "ssn", "salary"],
+   *         columnLabels: { ssn: ["PII"], salary: ["COMPENSATION"] },
    *       },
    *     },
    *   },
-   *   principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
+   *   principal: { principalId: "u1", tenantId: "tenant-a", roles: ["analyst"] },
    * });
    * // decision.decision === "DENY"
    * // decision.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"]

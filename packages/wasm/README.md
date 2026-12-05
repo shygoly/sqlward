@@ -33,41 +33,36 @@ const lineage = wasm.parseColumn({
 
 console.log(lineage.status, lineage.graphDigest, lineage.statements);
 
-// 1) Startup (trusted platform): compile governance schema + PII labels once
+// 1. Startup (trusted control plane): precompile catalog & PII column policy once per tenant
 const trustedSnapshot = {
-  policyId: "pol-ai-readonly",
+  policyId: "pol-ro-pii",
   policyVersion: "1.0.0",
   profile: "read-only",
-  deniedLabels: ["PII"],
+  deniedLabels: ["PII", "COMPENSATION"],
+  allowedRoles: ["analyst"],
+  allowedTenants: ["tenant-a"],
   enforceColumnAcl: true,
   relations: {
-    "ods.orders": { kind: "table", sensitivityLabels: [], columns: ["order_id", "cust_id", "amount"] },
-    "ods.customers": {
+    "hr.employees": {
       kind: "table",
       sensitivityLabels: [],
-      columns: ["cust_id", "city", "phone"],
-      columnLabels: { phone: ["PII"] },
+      columns: ["id", "dept", "ssn", "salary"],
+      columnLabels: { ssn: ["PII"], salary: ["COMPENSATION"] },
     },
   },
 };
-const { handle } = wasm.preparePolicySnapshot({ tenantId: "t1", snapshot: trustedSnapshot });
+const { handle } = wasm.preparePolicySnapshot({ tenantId: "tenant-a", snapshot: trustedSnapshot });
 
-// 2) Per request: catch a cross-CTE aliased PII leak inside WHERE (not even in the outer SELECT)
-const gate = wasm.evaluatePolicyPrepared({
+// 2. Per-request (gateway): verify untrusted LLM SQL against JWT principal & precompiled handle
+// Catches disguised writable CTEs, locking hints, SELECT * leaks, and cross-CTE WHERE PII probes:
+const decision = wasm.evaluatePolicyPrepared({
   handle,
   dialect: "postgres",
-  principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
-  sql: `
-    WITH base AS (
-      SELECT cust_id, city, phone AS contact_key FROM ods.customers
-    )
-    SELECT o.order_id, b.city
-    FROM ods.orders o
-    JOIN base b ON o.cust_id = b.cust_id
-    WHERE b.contact_key LIKE '138%'
-  `,
+  principal: { principalId: "u1", tenantId: "tenant-a", roles: ["analyst"] },
+  sql: "WITH c AS (SELECT id, dept, ssn AS ref_key FROM hr.employees) SELECT id, dept FROM c WHERE ref_key LIKE '320%'",
 });
-console.log(gate.decision, gate.reasonCodes); // "DENY" ["POLICY_DENIED_SENSITIVITY_LABEL"]
+console.log(decision.decision, decision.reasonCodes);
+// "DENY" ["POLICY_DENIED_SENSITIVITY_LABEL"] (with constant-time HMAC-SHA256 receipt)
 
 // Or run one-shot policy evaluation inside a bounded worker thread with cancellation support
 const controller = new AbortController();
@@ -75,9 +70,9 @@ const workerResult = await runWasmWorker(
   "evaluatePolicy",
   {
     dialect: "postgres",
-    sql: "WITH purged AS (DELETE FROM ods.orders RETURNING order_id) SELECT count(*) FROM purged",
+    sql: "WITH purged AS (DELETE FROM hr.employees RETURNING id) SELECT count(*) FROM purged",
     snapshot: trustedSnapshot,
-    principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
+    principal: { principalId: "u1", tenantId: "tenant-a", roles: ["analyst"] },
   },
   { timeoutMs: 5000, signal: controller.signal },
 );

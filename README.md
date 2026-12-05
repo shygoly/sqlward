@@ -98,48 +98,38 @@ const dbtSnapshot = await analyzeDbtBatched(
   { wasmPath: "./sqlward_wasm.wasm", batchSize: 50, useWorker: true },
 );
 
-// Fail-closed Text-to-SQL / AI gateway guardrail across three trust boundaries:
-// 1) Startup (trusted platform): compile governance schema + PII labels once in WASM
+// 1. Startup (trusted control plane): precompile catalog & PII column policy once per tenant
 const { handle } = sw.preparePolicySnapshot({
-  tenantId: "t1",
+  tenantId: "tenant-a",
   snapshot: {
-    policyId: "pol-ai-readonly",
+    policyId: "pol-ro-pii",
     policyVersion: "1.0.0",
     profile: "read-only",
-    deniedLabels: ["PII"],
+    deniedLabels: ["PII", "COMPENSATION"],
+    allowedRoles: ["analyst"],
+    allowedTenants: ["tenant-a"],
     enforceColumnAcl: true,
     relations: {
-      "ods.orders": { kind: "table", sensitivityLabels: [], columns: ["order_id", "cust_id", "amount"] },
-      "ods.customers": {
+      "hr.employees": {
         kind: "table",
         sensitivityLabels: [],
-        columns: ["cust_id", "city", "phone"],
-        columnLabels: { phone: ["PII"] },
+        columns: ["id", "dept", "ssn", "salary"],
+        columnLabels: { ssn: ["PII"], salary: ["COMPENSATION"] },
       },
     },
   },
 });
 
-// 2) Per request: gateway injects JWT principal, evaluates untrusted LLM SQL offline
-// Even though the outer SELECT only projects order_id and city (no "phone" in output),
-// SqlWard traces INDIRECT column lineage across the aliased CTE into WHERE and blocks it
-// (also blocks writable CTEs like `WITH p AS (DELETE ...) SELECT ...` and `SELECT *` PII leaks).
-const gate = sw.evaluatePolicyPrepared({
+// 2. Per-request (gateway): verify untrusted LLM SQL against JWT principal & precompiled handle
+// Catches disguised writable CTEs, locking hints, SELECT * leaks, and cross-CTE WHERE PII probes:
+const decision = sw.evaluatePolicyPrepared({
   handle,
   dialect: "postgres",
-  principal: { principalId: jwt.sub, tenantId: "t1", roles: ["analyst"] },
-  sql: `
-    WITH base AS (
-      SELECT cust_id, city, phone AS contact_key FROM ods.customers
-    )
-    SELECT o.order_id, b.city
-    FROM ods.orders o
-    JOIN base b ON o.cust_id = b.cust_id
-    WHERE b.contact_key LIKE '138%'
-  `,
+  principal: { principalId: "u1", tenantId: "tenant-a", roles: ["analyst"] },
+  sql: "WITH c AS (SELECT id, dept, ssn AS ref_key FROM hr.employees) SELECT id, dept FROM c WHERE ref_key LIKE '320%'",
 });
-// gate.decision === "DENY"
-// gate.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"]
+// decision.decision === "DENY"
+// decision.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"] (with constant-time HMAC-SHA256 receipt)
 ```
 
 ### 3. Official GitHub Action (PR Lineage Diff & SQL Security Gate)
