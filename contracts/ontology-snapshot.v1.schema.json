@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sqlward:contracts:ontology-snapshot:v1",
+  "title": "OntologySnapshotV1",
+  "description": "Immutable semantic ontology snapshot (v1) consumed offline by SqlWard's deterministic semantic compiler (prepareSemanticSnapshot).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "snapshotId",
+    "dialect",
+    "logicalTables",
+    "objects",
+    "mappings",
+    "links"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "snapshotId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "dialect": {
+      "type": "string",
+      "enum": ["postgres", "duckdb", "mysql"]
+    },
+    "logicalTables": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/LogicalTable" }
+    },
+    "objects": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/SemanticObject" }
+    },
+    "mappings": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/SemanticMapping" }
+    },
+    "links": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/SemanticLink" }
+    },
+    "allowedFunctions": {
+      "type": "array",
+      "description": "Optional whitelist of custom dialect UDFs permitted inside expressionSql.",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "LogicalTable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["logicalTableId", "tableRole"],
+      "properties": {
+        "logicalTableId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tableRole": {
+          "type": "string",
+          "enum": ["FACT", "LOOKUP", "DIMENSION", "BRIDGE"]
+        },
+        "physicalRelation": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        },
+        "customViewSql": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "SemanticObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["objectCode", "objectType"],
+      "properties": {
+        "objectCode": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "objectType": {
+          "type": "string",
+          "enum": ["METRIC", "DIMENSION", "ATTRIBUTE"]
+        },
+        "maxSensitivity": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        },
+        "spec": { "$ref": "#/$defs/SemanticObjectSpec" }
+      }
+    },
+    "SemanticObjectSpec": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "metricKind": {
+          "anyOf": [
+            { "type": "string", "enum": ["BASE", "DERIVED"] },
+            { "type": "null" }
+          ]
+        },
+        "aggregation": {
+          "anyOf": [
+            { "type": "string", "enum": ["SUM", "COUNT", "COUNT_DISTINCT", "AVG", "MIN", "MAX"] },
+            { "type": "null" }
+          ]
+        },
+        "numeratorObjectCode": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        },
+        "denominatorObjectCode": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        },
+        "defaultFilters": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SemanticFilter" }
+        },
+        "allowedDimensions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "SemanticFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["objectCode", "op", "values"],
+      "properties": {
+        "objectCode": { "type": "string", "minLength": 1 },
+        "op": {
+          "type": "string",
+          "enum": ["EQ", "NEQ", "GT", "GTE", "LT", "LTE", "IN", "NOT_IN", "LIKE", "IS_NULL", "IS_NOT_NULL"]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "type": "string" },
+              { "type": "number" },
+              { "type": "boolean" },
+              { "type": "null" }
+            ]
+          }
+        }
+      }
+    },
+    "SemanticMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["objectCode", "mappingRole", "logicalTableId"],
+      "properties": {
+        "objectCode": { "type": "string", "minLength": 1 },
+        "mappingRole": {
+          "type": "string",
+          "enum": ["MEASURE", "KEY", "DESC", "TIME", "FILTER"]
+        },
+        "logicalTableId": { "type": "string", "minLength": 1 },
+        "physicalColumn": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        },
+        "expressionSql": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "null" }
+          ]
+        },
+        "valueNormalization": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            { "type": "null" }
+          ]
+        },
+        "priority": {
+          "type": "integer",
+          "default": 100
+        }
+      }
+    },
+    "SemanticLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fromLogicalTableId", "toLogicalTableId", "cardinality", "joinSpecs"],
+      "properties": {
+        "fromLogicalTableId": { "type": "string", "minLength": 1 },
+        "toLogicalTableId": { "type": "string", "minLength": 1 },
+        "linkType": { "type": "string", "minLength": 1 },
+        "cardinality": {
+          "type": "string",
+          "enum": ["1:1", "N:1", "1:N", "N:M"]
+        },
+        "joinSpecs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/JoinSpec" }
+        }
+      }
+    },
+    "JoinSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leftColumn", "rightColumn"],
+      "properties": {
+        "leftColumn": { "type": "string", "minLength": 1 },
+        "rightColumn": { "type": "string", "minLength": 1 },
+        "joinType": {
+          "type": "string",
+          "enum": ["LEFT", "INNER"],
+          "default": "LEFT"
+        }
+      }
+    }
+  }
+}

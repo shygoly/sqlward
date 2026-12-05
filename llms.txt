@@ -112,7 +112,25 @@ const review = sw.reviewQuery({
 // Flags fan-out grain duplication and returns structured repair feedback (MCP: sqlward_review_query)
 ```
 
-### 5. GitHub Action PR Gate (`shygoly/sqlward@v1`)
+### 5. Two-tier Deterministic Semantic Ontology Compiler (`prepareSemanticSnapshot` + `compileSemanticQuery`)
+
+Tier 1 (default): LLM emits a bounded `SemanticQuery` JSON IR (zero raw SQL); SqlWard compiles star-joins with AST alias qualification, `1:N`/`N:M` fan-out blocking, `postgres`/`duckdb`/`mysql` safe division, and transitive PII enforcement in the same offline WASM call. Tier 2 (fallback): ad-hoc SQL guarded by `bind` + `evaluatePolicyPrepared`.
+
+```js
+import { instantiateWasm } from "@szdatatalk/sqlward";
+
+const sw = await instantiateWasm();
+const { handle } = sw.prepareSemanticSnapshot(ontologySnapshot, physicalSchema, policySnapshot);
+const res = sw.compileSemanticQuery(handle, {
+  metrics: ["net_revenue"],
+  dimensions: [{ objectCode: "region" }, { objectCode: "order_date", timeGrain: "MONTH" }],
+  filters: [{ objectCode: "channel", op: "IN", values: ["ONLINE", "PARTNER"] }],
+  limit: 100,
+});
+// res: { status: "OK" | "DENIED" | "ERROR", dialect, sql, planSummary, lineage, policyDecision, diagnostics }
+```
+
+### 6. GitHub Action PR Gate (`shygoly/sqlward@v1`)
 
 ```yaml
 - uses: shygoly/sqlward@v1
@@ -131,6 +149,7 @@ const review = sw.reviewQuery({
 - [action.yml](action.yml): Official GitHub Action inputs & outputs specification
 - [packages/wasm/index.d.ts](packages/wasm/index.d.ts): Full TypeScript types with inline JSDoc examples
 - [skills/sqlward-guardrail/SKILL.md](skills/sqlward-guardrail/SKILL.md): Reusable AI coding-agent skill
+- [examples/semantic-ontology-compiler/README.md](examples/semantic-ontology-compiler/README.md): Two-tier `SemanticQuery` + `compileSemanticQuery` deterministic ontology compiler example
 - [examples/ai-query-review/README.md](examples/ai-query-review/README.md): Reviewing AI-generated metric queries (`reviewQuery` / `extractQueryCandidate` / MCP `sqlward_review_query`)
 - [examples/dbt-duckdb-starter/README.md](examples/dbt-duckdb-starter/README.md): Ready-to-fork dbt + DuckDB + SqlWard PR Gate + `.mcp.json` starter template
 - [examples/github-workflows/sql-security-gate.yml](examples/github-workflows/sql-security-gate.yml): Zero-config SQL PR gate

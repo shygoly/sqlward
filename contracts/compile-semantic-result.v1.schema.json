@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sqlward:contracts:compile-semantic-result:v1",
+  "title": "CompileSemanticResultV1",
+  "description": "Deterministic output returned by SqlWard compileSemanticQuery including compiled SQL, plan summary, transitive physical column lineage, policy decision, and LLM-actionable diagnostics.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "dialect",
+    "sql",
+    "planSummary",
+    "lineage",
+    "policyDecision",
+    "diagnostics"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["OK", "DENIED", "ERROR"]
+    },
+    "dialect": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sql": {
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "null" }
+      ]
+    },
+    "planSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy", "ctes", "tablesUsed"],
+      "properties": {
+        "strategy": { "type": "string" },
+        "ctes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "tablesUsed": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "lineage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["physicalColumns", "maxSensitivity"],
+      "properties": {
+        "physicalColumns": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "maxSensitivity": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "policyDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed", "violations"],
+      "properties": {
+        "allowed": { "type": "boolean" },
+        "violations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PolicyViolation" }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/SemanticDiagnostic" }
+    }
+  },
+  "$defs": {
+    "PolicyViolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "physicalColumn": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "label": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "policyRule": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "SemanticDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "severity": {
+          "type": "string",
+          "enum": ["ERROR", "WARNING", "INFO"]
+        },
+        "message": { "type": "string", "minLength": 1 },
+        "objectCode": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "suggestions": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "details": {
+          "anyOf": [
+            { "type": "object", "additionalProperties": true },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}
