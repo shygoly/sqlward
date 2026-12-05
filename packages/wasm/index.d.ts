@@ -19,7 +19,7 @@
  */
 
 export const PROMOTED: true;
-export const CONTRACT_VERSION: "0.3.3";
+export const CONTRACT_VERSION: "0.4.0";
 export const MAX_WASM_INPUT_BYTES: 1048576;
 export const MAX_WASM_DBT_INPUT_BYTES: 8388608;
 

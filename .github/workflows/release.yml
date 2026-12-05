@@ -2,6 +2,8 @@ name: Release (Pure Rust + WASM)
 
 on:
   push:
+    branches: [main]
+    paths: ["packages/wasm/package.json"]
     tags:
       - "v*.*.*"
   workflow_dispatch:
@@ -15,7 +17,27 @@ permissions:
   contents: write
 
 jobs:
+  resolve-tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="v$(node -p "require('./packages/wasm/package.json').version")"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$tag" = "$GITHUB_REF_NAME"; fi
+          if [[ -n "$INPUT_TAG" ]]; then test "$tag" = "$INPUT_TAG"; fi
+          if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == push ]] && git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then exit 0; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
   build-native:
+    needs: resolve-tag
+    if: needs.resolve-tag.outputs.tag != ''
+    env:
+      TAG: ${{ needs.resolve-tag.outputs.tag }}
     name: Build sqlward CLI (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -33,7 +55,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             archive: zip
             experimental: false
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             archive: tar.gz
             experimental: true
@@ -53,8 +75,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then TAG="${{ inputs.tag }}"; fi
           NAME="sqlward-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/${NAME}"
           cp native/target/release/sqlward "dist/${NAME}/sqlward"
@@ -66,8 +86,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then TAG="${{ inputs.tag }}"; fi
           NAME="sqlward-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/${NAME}"
           cp native/target/release/sqlward.exe "dist/${NAME}/sqlward.exe"
@@ -80,6 +98,10 @@ jobs:
           path: dist/sqlward-*
 
   build-wasm-and-packages:
+    needs: resolve-tag
+    if: needs.resolve-tag.outputs.tag != ''
+    env:
+      TAG: ${{ needs.resolve-tag.outputs.tag }}
     name: Build WASM, npm tarballs & CycloneDX SBOM
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -98,7 +120,7 @@ jobs:
         run: cargo build --locked -p sqlward-wasm --target wasm32-unknown-unknown --release
       - name: Test and pack npm tarballs & CycloneDX SBOM
         env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ needs.resolve-tag.outputs.tag }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -118,7 +140,9 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release assets & checksums
-    needs: [build-native, build-wasm-and-packages]
+    needs: [resolve-tag, build-native, build-wasm-and-packages]
+    env:
+      TAG: ${{ needs.resolve-tag.outputs.tag }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -133,13 +157,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then TAG="${{ inputs.tag }}"; fi
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" release-assets/* --repo "${{ github.repository }}" --title "SqlWard $TAG (Pure Rust + WASM)" --generate-notes
+            gh release create "$TAG" --target "$GITHUB_SHA" release-assets/* --repo "${{ github.repository }}" --title "SqlWard $TAG (Pure Rust + WASM)" --generate-notes
           fi
+
+      - name: Refresh Context7 documentation
+        env:
+          CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
+        run: |
+          if [[ -z "$CONTEXT7_API_KEY" ]]; then
+            echo "::notice::Context7 refresh requires CONTEXT7_API_KEY"
+            exit 0
+          fi
+          curl --fail-with-body --retry 2 -X POST https://context7.com/api/v1/refresh \
+            -H "Authorization: Bearer $CONTEXT7_API_KEY" -H "Content-Type: application/json" \
+            -d '{"libraryName":"/shygoly/sqlward"}'
 
   publish-npm:
     name: Publish unpublished npm packages on release tag (OIDC or NPM_TOKEN)
