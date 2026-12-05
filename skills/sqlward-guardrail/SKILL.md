@@ -1,12 +1,12 @@
 ---
 name: sqlward-guardrail
 description: |
-  Use `@szdatatalk/sqlward` (pure-Rust WebAssembly, zero Python, zero database connection) to perform offline column-level SQL lineage extraction (`parseColumn`), fail-closed SQL security & transitive PII/ACL gating (`preparePolicySnapshot` + `evaluatePolicyPrepared`), versioned AI metric query review (`reviewQuery` / `extractQueryCandidate`), and dbt project blast-radius diffing (`analyzeDbtBatched`, `diffDbt`, `impactDbt`).
-  Trigger whenever generating or reviewing Text-to-SQL agents/tools, editing `.sql` scripts or migrations, modifying dbt models, or adding SQL/dbt CI guardrails in GitHub Actions.
+  Use `@szdatatalk/sqlward` (pure-Rust WebAssembly, zero Python, zero database connection) to perform offline column-level SQL lineage extraction (`parseColumn`), fail-closed SQL security & transitive PII/ACL gating (`preparePolicySnapshot` + `evaluatePolicyPrepared`), deterministic semantic ontology compilation (`prepareSemanticSnapshot` + `compileSemanticQuery`, `StarJoinPlanner` & `MultiFactCtePlanner`), versioned AI metric query review (`reviewQuery` / `extractQueryCandidate`), and dbt project blast-radius diffing (`analyzeDbtBatched`, `diffDbt`, `impactDbt`).
+  Trigger whenever generating or reviewing Text-to-SQL agents/tools, compiling semantic queries from ontology snapshots, editing `.sql` scripts or migrations, modifying dbt models, or adding SQL/dbt CI guardrails in GitHub Actions.
 license: Apache-2.0
 metadata:
   author: shygoly
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # SqlWard Offline SQL Lineage & Security Guardrail Skill
@@ -70,6 +70,20 @@ const review = sw.reviewQuery({
   sql: llmGeneratedSql,
 });
 // MCP equivalents: `sqlward_review_query` and `sqlward_extract_query_candidate`
+```
+
+### Pattern 1c: Compile Deterministic SQL from a Semantic Ontology Snapshot (`v0.5.0+`)
+
+```js
+// Compile SemanticQuery IR -> dialect SQL (postgres | duckdb | mysql) + physical lineage + policy check
+// Supports STAR_JOIN (default) and MULTI_FACT_CTE (Chasm-Trap Conformed Spine CTE)
+const { handle: semHandle } = sw.prepareSemanticSnapshot(ontologySnapshot, physicalSchema, policySnapshot);
+const compiled = sw.compileSemanticQuery(semHandle, {
+  metrics: ["net_revenue"],
+  dimensions: [{ objectCode: "region" }, { objectCode: "order_date", timeGrain: "MONTH" }],
+  plannerMode: "STAR_JOIN", // or "MULTI_FACT_CTE" for multi-fact chasm-trap plans
+});
+// compiled.status === "OK", compiled.sql, compiled.lineage.physicalColumns, compiled.policyDecision.allowed
 ```
 
 ### Pattern 2: Extract Column-Level Lineage & Canonical Digest
