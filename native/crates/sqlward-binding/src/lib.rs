@@ -17,6 +17,7 @@ pub const BINDING_VERSION: &str = "0.1.0";
 
 const SUPPORTED: &[&str] = &[
     "postgres",
+    "duckdb",
     "mysql",
     "doris",
     "starrocks",
@@ -67,6 +68,7 @@ pub fn identifier_policy(dialect: &str) -> Result<&'static str, BindingError> {
         .ok_or_else(|| BindingError::UnsupportedDialect(dialect.to_string()))?;
     Ok(match d {
         "postgres" => "postgres:unquoted-lower,quoted-case-sensitive",
+        "duckdb" => "duckdb:unquoted-lower,quoted-case-sensitive",
         "oracle" => "oracle:unquoted-upper,quoted-case-sensitive",
         "mysql" => "mysql:table-setting-dependent,column-case-insensitive,reject-case-collision",
         "doris" => "doris:table-setting-dependent,column-case-insensitive,reject-case-collision",
@@ -88,7 +90,7 @@ pub fn fold_ident(name: &str, dialect: &str, quoted: bool) -> Result<String, Bin
         return Ok(name.to_string());
     }
     Ok(match d {
-        "postgres" => name.to_ascii_lowercase(),
+        "postgres" | "duckdb" => name.to_ascii_lowercase(),
         "oracle" => name.to_ascii_uppercase(),
         _ => name.to_ascii_lowercase(),
     })
@@ -130,7 +132,7 @@ pub fn graph_ident(name: &str, dialect: &str, quoted: bool) -> Result<String, Bi
     let d = normalize_dialect(dialect)
         .ok_or_else(|| BindingError::UnsupportedDialect(dialect.to_string()))?;
     match d {
-        "postgres" | "oracle" => fold_ident(name, dialect, quoted),
+        "postgres" | "duckdb" | "oracle" => fold_ident(name, dialect, quoted),
         _ => Ok(name.to_ascii_lowercase()),
     }
 }
