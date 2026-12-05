@@ -1,6 +1,6 @@
 # `@szdatatalk/sqlward`
 
-Zero-Python, offline WebAssembly runtime for **SqlWard** (`v0.3.x`).
+Zero-Python, offline WebAssembly runtime for **SqlWard** (`v0.4.0`).
 
 Deterministic static SQL analysis with zero runtime dependencies and zero SQL execution:
 

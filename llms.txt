@@ -95,7 +95,24 @@ const diff = sw.diffDbt({ base: baseSnap, head: headSnap });
 const impact = sw.impactDbt({ snapshot: headSnap, origin_node: "model.pkg.orders", direction: "downstream", max_hops: 6 });
 ```
 
-### 4. GitHub Action PR Gate (`shygoly/sqlward@v1`)
+### 4. Review AI metric queries against a versioned catalog (`reviewQuery`, `extractQueryCandidate`)
+
+```js
+import { readFileSync } from "node:fs";
+import { instantiateWasm } from "@szdatatalk/sqlward";
+
+const sw = await instantiateWasm();
+const catalog = JSON.parse(readFileSync("examples/ai-query-review/catalog.json", "utf8"));
+const review = sw.reviewQuery({
+  dialect: "postgres",
+  catalog,
+  metricId: "paid_amount",
+  sql: "SELECT SUM(o.paid) FROM orders o JOIN items i ON o.id=i.order_id WHERE o.state='paid'",
+});
+// Flags fan-out grain duplication and returns structured repair feedback (MCP: sqlward_review_query)
+```
+
+### 5. GitHub Action PR Gate (`shygoly/sqlward@v1`)
 
 ```yaml
 - uses: shygoly/sqlward@v1
@@ -114,6 +131,7 @@ const impact = sw.impactDbt({ snapshot: headSnap, origin_node: "model.pkg.orders
 - [action.yml](action.yml): Official GitHub Action inputs & outputs specification
 - [packages/wasm/index.d.ts](packages/wasm/index.d.ts): Full TypeScript types with inline JSDoc examples
 - [skills/sqlward-guardrail/SKILL.md](skills/sqlward-guardrail/SKILL.md): Reusable AI coding-agent skill
+- [examples/ai-query-review/README.md](examples/ai-query-review/README.md): Reviewing AI-generated metric queries (`reviewQuery` / `extractQueryCandidate` / MCP `sqlward_review_query`)
 - [examples/dbt-duckdb-starter/README.md](examples/dbt-duckdb-starter/README.md): Ready-to-fork dbt + DuckDB + SqlWard PR Gate + `.mcp.json` starter template
 - [examples/github-workflows/sql-security-gate.yml](examples/github-workflows/sql-security-gate.yml): Zero-config SQL PR gate
 - [examples/github-workflows/dbt-pr-blast-radius.yml](examples/github-workflows/dbt-pr-blast-radius.yml): dbt PR blast-radius diff workflow

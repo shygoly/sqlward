@@ -1,12 +1,12 @@
 ---
 name: sqlward-guardrail
 description: |
-  Use `@szdatatalk/sqlward` (pure-Rust WebAssembly, zero Python, zero database connection) to perform offline column-level SQL lineage extraction (`parseColumn`), fail-closed SQL security & transitive PII/ACL gating (`evaluatePolicy`), and dbt project blast-radius diffing (`analyzeDbtBatched`, `diffDbt`, `impactDbt`).
+  Use `@szdatatalk/sqlward` (pure-Rust WebAssembly, zero Python, zero database connection) to perform offline column-level SQL lineage extraction (`parseColumn`), fail-closed SQL security & transitive PII/ACL gating (`preparePolicySnapshot` + `evaluatePolicyPrepared`), versioned AI metric query review (`reviewQuery` / `extractQueryCandidate`), and dbt project blast-radius diffing (`analyzeDbtBatched`, `diffDbt`, `impactDbt`).
   Trigger whenever generating or reviewing Text-to-SQL agents/tools, editing `.sql` scripts or migrations, modifying dbt models, or adding SQL/dbt CI guardrails in GitHub Actions.
 license: Apache-2.0
 metadata:
   author: shygoly
-  version: "0.3.5"
+  version: "0.4.0"
 ---
 
 # SqlWard Offline SQL Lineage & Security Guardrail Skill
@@ -34,20 +34,22 @@ npm install @szdatatalk/sqlward
 
 ## Canonical Code Patterns
 
-### Pattern 1: Gate LLM / User SQL Before Execution (M6 Policy)
+### Pattern 1: Two-Stage Fail-Closed AI SQL Guardrail (`preparePolicySnapshot` + `evaluatePolicyPrepared`)
 
 ```js
 import { instantiateWasm } from "@szdatatalk/sqlward";
 
 const sw = await instantiateWasm();
 
-export function assertSafeSql(sql, dialect, policySnapshot, principal) {
-  const report = sw.evaluatePolicy({
-    dialect,
-    sql,
-    snapshot: policySnapshot,
-    principal,
-  });
+// 1. Startup (trusted control plane): precompile schema & PII labels once per tenant
+const { handle } = sw.preparePolicySnapshot({
+  tenantId: "tenant-a",
+  snapshot: trustedGovernanceSnapshot,
+});
+
+// 2. Per request (gateway): bind verified JWT principal & gate untrusted LLM SQL
+export function assertSafeSql(sql, dialect, principal) {
+  const report = sw.evaluatePolicyPrepared({ handle, dialect, sql, principal });
   if (report.decision !== "ALLOW") {
     const err = new Error(`SQL blocked by SqlWard (${report.reasonCodes.join(", ")})`);
     err.reasonCodes = report.reasonCodes;
@@ -55,6 +57,19 @@ export function assertSafeSql(sql, dialect, policySnapshot, principal) {
   }
   return report;
 }
+```
+
+### Pattern 1b: Review AI Metric Queries Against a Versioned Catalog (`v0.4.0+`)
+
+```js
+// Detect join fan-out / grain duplication, missing partition predicates, and return repair feedback
+const review = sw.reviewQuery({
+  dialect: "postgres",
+  catalog: approvedMetricCatalog,
+  metricId: "paid_amount",
+  sql: llmGeneratedSql,
+});
+// MCP equivalents: `sqlward_review_query` and `sqlward_extract_query_candidate`
 ```
 
 ### Pattern 2: Extract Column-Level Lineage & Canonical Digest

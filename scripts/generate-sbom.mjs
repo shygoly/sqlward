@@ -41,6 +41,12 @@ function parseCargoLockPackages(tomlText) {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = resolve(process.argv[2] || join(root, "dist", "sbom"));
+const releaseVersion = JSON.parse(
+  readFileSync(join(root, "packages", "wasm", "package.json"), "utf8"),
+).version;
+if (!releaseVersion || typeof releaseVersion !== "string") {
+  throw new Error("Unable to read version from packages/wasm/package.json");
+}
 const lockPath = join(root, "native", "Cargo.lock");
 const lockBuf = readFileSync(lockPath);
 const lockSha = createHash("sha256").update(lockBuf).digest("hex");
@@ -81,7 +87,7 @@ const sbom = {
       type: "application",
       "bom-ref": "sqlward-workspace",
       name: "sqlward",
-      version: "0.3.2",
+      version: releaseVersion,
       licenses: [{ license: { id: "Apache-2.0" } }],
       properties: [
         { name: "sqlward:cargoLockSha256", value: lockSha },
@@ -99,7 +105,7 @@ const sbom = {
 };
 
 mkdirSync(outDir, { recursive: true });
-const sbomPath = join(outDir, "sqlward-0.3.2.cdx.json");
+const sbomPath = join(outDir, `sqlward-${releaseVersion}.cdx.json`);
 const sbomText = JSON.stringify(sbom, null, 2) + "\n";
 writeFileSync(sbomPath, sbomText, "utf8");
 const sbomSha = createHash("sha256").update(sbomText).digest("hex");

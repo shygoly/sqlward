@@ -92,10 +92,27 @@ jobs:
           set -euo pipefail
           (cd packages/wasm && SQLWARD_WASM_PATH="$PWD/../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" npm test)
           node -e '
-            const wasmPkg = require("./packages/wasm/package.json");
-            const wrapPkg = require("./packages/sqlward/package.json");
-            if (wrapPkg.version !== wasmPkg.version) throw new Error(`Version mismatch: sqlward=${wrapPkg.version} vs @szdatatalk/sqlward=${wasmPkg.version}`);
-            if (wrapPkg.dependencies["@szdatatalk/sqlward"] !== wasmPkg.version) throw new Error(`Dependency mismatch: ${wrapPkg.dependencies["@szdatatalk/sqlward"]} vs ${wasmPkg.version}`);
+            const fs = require("node:fs");
+            const v = require("./packages/wasm/package.json").version;
+            const checks = [
+              ["packages/sqlward/package.json", require("./packages/sqlward/package.json").version],
+              ["packages/sqlward dep", require("./packages/sqlward/package.json").dependencies["@szdatatalk/sqlward"]],
+              ["packages/mcp/package.json", require("./packages/mcp/package.json").version],
+              ["packages/mcp dep", require("./packages/mcp/package.json").dependencies["@szdatatalk/sqlward"]],
+              ["packages/mcp/server.json", require("./packages/mcp/server.json").version],
+              ["packages/glue/package.json", require("./packages/glue/package.json").version],
+              ["packages/sdk/package.json", require("./packages/sdk/package.json").version],
+            ];
+            const actionYml = fs.readFileSync("./action.yml", "utf8");
+            const actionMatch = actionYml.match(/sqlward-version:[\s\S]*?default:\s*"([^"]+)"/);
+            checks.push(["action.yml default", actionMatch ? actionMatch[1] : "MISSING"]);
+            const skillMd = fs.readFileSync("./skills/sqlward-guardrail/SKILL.md", "utf8");
+            const skillMatch = skillMd.match(/^\s*version:\s*"([^"]+)"/m);
+            checks.push(["skills/sqlward-guardrail/SKILL.md", skillMatch ? skillMatch[1] : "MISSING"]);
+            for (const [label, actual] of checks) {
+              if (actual !== v) throw new Error(`Version drift in ${label}: expected ${v}, got ${actual}`);
+            }
+            console.log(`All release manifests aligned at ${v}`);
           '
           (cd packages/sqlward && npm pack --dry-run)
           (cd packages/mcp && SQLWARD_WASM_PATH="$PWD/../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" npm test && npm pack --dry-run)
@@ -104,14 +121,14 @@ jobs:
         run: |
           SQLWARD_WASM_PATH="$PWD/native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" \
             node --test scripts/github-action/test/action.test.mjs
-      - name: "Dogfood official GitHub Action against live npm @szdatatalk/sqlward@0.3.2"
+      - name: "Dogfood official GitHub Action against live npm @szdatatalk/sqlward@0.4.0"
         id: dogfood
         uses: ./
         with:
           manifest: packages/glue/test/fixtures/dbt/golden/manifest.json
           catalog: packages/glue/test/fixtures/dbt/golden/catalog.json
           comment-pr: "false"
-          sqlward-version: "0.3.2"
+          sqlward-version: "0.4.0"
       - name: Verify Dogfood Action outputs
         shell: bash
         env:

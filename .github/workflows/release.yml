@@ -163,6 +163,19 @@ jobs:
             gh release create "$TAG" --target "$GITHUB_SHA" release-assets/* --repo "${{ github.repository }}" --title "SqlWard $TAG (Pure Rust + WASM)" --generate-notes
           fi
 
+      - name: Advance floating GitHub Action v1 tag for stable v0.x/v1.x releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$TAG" =~ ^v(0|1)\.[0-9]+\.[0-9]+$ ]]; then
+            gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/v1" \
+              -f sha="$GITHUB_SHA" -F force=true \
+              || gh api -X POST "repos/${{ github.repository }}/git/refs" \
+                -f ref="refs/tags/v1" -f sha="$GITHUB_SHA"
+            echo "Advanced floating tag v1 -> $GITHUB_SHA ($TAG)"
+          fi
+
       - name: Refresh Context7 documentation
         env:
           CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
