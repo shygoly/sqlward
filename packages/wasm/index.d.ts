@@ -190,6 +190,7 @@ export interface DbtDiffRequest {
 }
 
 export interface DbtSnapshotDiff {
+  modified_nodes: Array<{ unique_id: string; before_sha256: string; after_sha256: string }>;
   contract_version: string;
   operation: string;
   base_snapshot_id: string;

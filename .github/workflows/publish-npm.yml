@@ -81,7 +81,8 @@ jobs:
           set -euo pipefail
           (cd native && cargo fmt --all -- --check && cargo clippy --locked --no-deps --workspace -- -D warnings && cargo test --locked --workspace)
           (cd native && cargo build --locked --release -p sqlward-wasm --target wasm32-unknown-unknown)
-          (cd packages/wasm && npm run stage-wasm && SQLWARD_WASM_PATH="$PWD/wasm/sqlward_wasm.wasm" npm test)
+          (cd packages/wasm && npm pack --pack-destination "$RUNNER_TEMP")
+          bash scripts/test-packed-wasm.sh "$RUNNER_TEMP"/szdatatalk-sqlward-*.tgz
           (cd packages/mcp && SQLWARD_WASM_PATH="$PWD/../wasm/wasm/sqlward_wasm.wasm" npm test)
           (cd packages/sdk && npm ci && npm run build && npm test)
           (cd packages/glue && npm ci && npm test)

@@ -97,12 +97,15 @@ jobs:
         working-directory: native
         run: cargo build --locked -p sqlward-wasm --target wasm32-unknown-unknown --release
       - name: Test and pack npm tarballs & CycloneDX SBOM
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           mkdir -p dist
           cp native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm dist/sqlward_wasm.wasm
           gzip -9 -k dist/sqlward_wasm.wasm
-          (cd packages/wasm && npm run stage-wasm && SQLWARD_WASM_PATH="$PWD/wasm/sqlward_wasm.wasm" npm test && npm pack --pack-destination "$PWD/../../dist")
+          (cd packages/wasm && npm pack --pack-destination "$PWD/../../dist")
+          bash scripts/test-packed-wasm.sh dist/szdatatalk-sqlward-*.tgz "$RELEASE_TAG"
           (cd packages/sqlward && npm pack --pack-destination "$PWD/../../dist")
           (cd packages/mcp && SQLWARD_WASM_PATH="$PWD/../wasm/wasm/sqlward_wasm.wasm" npm test && npm pack --pack-destination "$PWD/../../dist")
           (cd packages/glue && npm ci && npm test && npm pack --pack-destination "$PWD/../../dist")
