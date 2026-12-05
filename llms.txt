@@ -5,6 +5,7 @@
 ## Packages & Entry Points
 
 - npm WASM runtime (primary): `@szdatatalk/sqlward` (unscoped alias: `sqlward`)
+- npm Zero-compile MCP stdio server: `@szdatatalk/sqlward-mcp` (`npx -y @szdatatalk/sqlward-mcp`)
 - npm Native CLI glue: `@szdatatalk/sqlward-glue`
 - npm TypeScript HTTP SDK: `@szdatatalk/sqlward-sdk`
 - GitHub Marketplace Action: `shygoly/sqlward@v1` (`https://github.com/marketplace/actions/sqlward-sql-lineage-security-gate`)

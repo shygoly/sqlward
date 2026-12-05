@@ -98,6 +98,7 @@ jobs:
             if (wrapPkg.dependencies["@szdatatalk/sqlward"] !== wasmPkg.version) throw new Error(`Dependency mismatch: ${wrapPkg.dependencies["@szdatatalk/sqlward"]} vs ${wasmPkg.version}`);
           '
           (cd packages/sqlward && npm pack --dry-run)
+          (cd packages/mcp && SQLWARD_WASM_PATH="$PWD/../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm" npm test && npm pack --dry-run)
       - name: Run GitHub Action integration tests against built WASM
         shell: bash
         run: |

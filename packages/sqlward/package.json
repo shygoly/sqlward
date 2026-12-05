@@ -1,6 +1,6 @@
 {
   "name": "sqlward",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@szdatatalk/sqlward": "0.3.2"
+    "@szdatatalk/sqlward": "0.3.3"
   },
   "engines": {
     "node": ">=20"

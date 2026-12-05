@@ -1,0 +1,51 @@
+{
+  "name": "@szdatatalk/sqlward-mcp",
+  "version": "0.3.3",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shygoly/sqlward.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/shygoly/sqlward#readme",
+  "bugs": {
+    "url": "https://github.com/shygoly/sqlward/issues"
+  },
+  "description": "Zero-compile npx MCP stdio server for SqlWard: offline Pure-Rust WASM SQL lineage (8 dialects), M6 SQL security guardrails, and dbt blast-radius analysis.",
+  "type": "module",
+  "main": "./src/server.mjs",
+  "bin": {
+    "sqlward-mcp": "./bin/sqlward-mcp.mjs"
+  },
+  "files": [
+    "bin/**",
+    "src/**",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "sqlward",
+    "szdatatalk",
+    "sql",
+    "lineage",
+    "dbt",
+    "security",
+    "guardrail",
+    "wasm"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@szdatatalk/sqlward": "0.3.3"
+  },
+  "scripts": {
+    "test": "node --test test/mcp.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

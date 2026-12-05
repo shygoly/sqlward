@@ -14,9 +14,9 @@ import {
   MAX_WASM_DBT_INPUT_BYTES,
 } from "../index.js";
 
-test("v0.3.2 pure-Rust WASM contract is promoted and bounds are declared", () => {
+test("v0.3.3 pure-Rust WASM contract is promoted and bounds are declared", () => {
   assert.equal(PROMOTED, true);
-  assert.equal(CONTRACT_VERSION, "0.3.2");
+  assert.equal(CONTRACT_VERSION, "0.3.3");
   assert.equal(MAX_WASM_INPUT_BYTES, 1_048_576);
   assert.equal(MAX_WASM_DBT_INPUT_BYTES, 8 * 1_048_576);
 });
@@ -59,7 +59,7 @@ test("full-SQL WASM runtime: 8-dialect parse, M6 policy, adapters, byte cap, and
   assert.equal(wasm.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
 
   const info = wasm.versionInfo();
-  assert.equal(info.version, "0.3.2");
+  assert.equal(info.version, "0.3.3");
   assert.equal(info.maxDbtInputBytes, MAX_WASM_DBT_INPUT_BYTES);
   assert.equal(info.sqlParseInWasm, true);
   assert.equal(info.pythonRequired, false);

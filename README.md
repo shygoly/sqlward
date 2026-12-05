@@ -215,8 +215,19 @@ cd packages/sdk && npm ci && npm run build && npm test
 cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward npm test
 ```
 
-### 5. For AI Coding Agents (`llms.txt` & `SKILL.md`)
+### 5. Zero-Compile MCP Server (`@szdatatalk/sqlward-mcp`) & AI Agent Discovery
 
+- **Zero-compile `npx` MCP stdio server** ([`packages/mcp/`](packages/mcp/)):
+  ```json
+  {
+    "mcpServers": {
+      "sqlward": {
+        "command": "npx",
+        "args": ["-y", "@szdatatalk/sqlward-mcp"]
+      }
+    }
+  }
+  ```
 - **LLM-ready documentation index**: [`llms.txt`](llms.txt) (follows the `llms.txt` spec for Context7, Cursor, Claude Code, Gemini CLI, and Copilot).
 - **Reusable Agent Skill & `AGENTS.md` snippet**: [`skills/sqlward-guardrail/SKILL.md`](skills/sqlward-guardrail/SKILL.md) teaches coding agents to invoke `@szdatatalk/sqlward` (`parseColumn`, `evaluatePolicy`, `analyzeDbtBatched`) and `shygoly/sqlward@v1` automatically when generating Text-to-SQL code, editing `.sql` files, or changing dbt models.
 - **Self-describing TypeScript definitions**: [`packages/wasm/index.d.ts`](packages/wasm/index.d.ts) embeds runnable JSDoc `@example` snippets directly inside `node_modules/@szdatatalk/sqlward`.
@@ -229,6 +240,7 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
 - `packages/wasm/` — `@szdatatalk/sqlward` zero-dependency Node/Worker wrapper over
   `sqlward_wasm.wasm` C-ABI exports.
 - `packages/sqlward/` — `sqlward` unscoped convenience wrapper re-exporting `@szdatatalk/sqlward`.
+- `packages/mcp/` — `@szdatatalk/sqlward-mcp` zero-compile `npx` MCP stdio server wrapping the WASM runtime.
 - `packages/sdk/` — `@szdatatalk/sqlward-sdk` zero-runtime-dependency TypeScript HTTP client.
 - `packages/glue/` — `@szdatatalk/sqlward-glue` canonical JSON, strict schema validation,
   and bounded child-process adapter.
