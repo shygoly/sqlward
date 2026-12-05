@@ -22,6 +22,25 @@ const READ_ONLY_ANNOTATIONS = {
 
 export const TOOL_SCHEMAS = [
   {
+    name: "sqlward_review_query",
+    description: "Review AI-generated metric SQL offline, compare a repair, or omit SQL to get metric and join context. Use only caller-authorized catalog metadata.",
+    annotations: READ_ONLY_ANNOTATIONS,
+    inputSchema: { type: "object", required: ["catalog"], properties: {
+      catalog: { type: "object", description: "Versioned relations, relationship keys/cardinalities and approved metrics." },
+      metricId: { type: "string" }, dialect: { type: "string" }, sql: { type: "string" },
+      targetDialect: { type: "string" }, relatedTables: { type: "array", items: { type: "string" } },
+      previousSql: { type: "string" }
+    } },
+  },
+  {
+    name: "sqlward_extract_query_candidate",
+    description: "Extract projections, filters, grouping and join keys from a reviewed report or compiled dbt SELECT for catalog-owner approval.",
+    annotations: READ_ONLY_ANNOTATIONS,
+    inputSchema: { type: "object", required: ["sql", "sourceId", "revision"], properties: {
+      sql: { type: "string" }, dialect: { type: "string" }, sourceId: { type: "string" }, revision: { type: "string" }
+    } },
+  },
+  {
     name: "sqlward_parse_column",
     description:
       "Extract deterministic column-level SQL lineage (DIRECT/INDIRECT edges) offline across 8 dialects without executing SQL.",
@@ -176,6 +195,12 @@ export async function createMcpHandler({ sqlwardModule, wasmPath } = {}) {
   const resolvedWasmPath = wasmPath || process.env.SQLWARD_WASM_PATH || sw.defaultWasmPath();
   const wasm = await sw.instantiateWasm(resolvedWasmPath);
 
+  const toolsAvailable = TOOL_SCHEMAS.filter(tool => {
+    if (tool.name === "sqlward_review_query") return typeof wasm.reviewQuery === "function";
+    if (tool.name === "sqlward_extract_query_candidate") return typeof wasm.extractQueryCandidate === "function";
+    return true;
+  });
+
   async function callTool(name, args = {}) {
     switch (name) {
       case "sqlward_version_info":
@@ -216,6 +241,10 @@ export async function createMcpHandler({ sqlwardModule, wasmPath } = {}) {
         });
       }
 
+      case "sqlward_review_query":
+        return wasm.reviewQuery(args);
+      case "sqlward_extract_query_candidate":
+        return wasm.extractQueryCandidate(args);
       case "sqlward_column_impact": {
         if (typeof args.sql !== "string" || !args.sql.trim()) {
           throw new Error("`sql` must be a non-empty string");
@@ -341,7 +370,7 @@ export async function createMcpHandler({ sqlwardModule, wasmPath } = {}) {
       return {
         jsonrpc: "2.0",
         id,
-        result: { tools: TOOL_SCHEMAS },
+        result: { tools: toolsAvailable },
       };
     }
 

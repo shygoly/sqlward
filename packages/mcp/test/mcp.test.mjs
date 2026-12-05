@@ -36,6 +36,17 @@ test("MCP handler: initialize, tools/list, parse_column, evaluate_policy, column
   assert.equal(list.result.tools.length, TOOL_SCHEMAS.length);
   assert.ok(list.result.tools.every((tool) => tool.annotations?.readOnlyHint === true));
 
+  const review = await handler.handleMessage({
+    jsonrpc: "2.0", id: 30, method: "tools/call", params: {
+      name: "sqlward_review_query", arguments: {
+        catalog: { version: "fixture-v1", relations: { orders: { columns: ["id"] } } },
+        sql: "SELECT id FROM orders",
+      },
+    },
+  });
+  assert.equal(review.result.isError, false);
+  assert.equal(JSON.parse(review.result.content[0].text).status, "REVIEW");
+
   const parseResp = await handler.handleMessage({
     jsonrpc: "2.0",
     id: 3,

@@ -32,6 +32,8 @@ runtime)**.
 - **Read-only MCP server (`sqlward mcp-stdio`)** and **HTTP API (`sqlward serve`)**
   with bounded worker isolation.
 
+Review AI-generated metric SQL with `reviewQuery` (WASM or MCP). See the [question-answering example](examples/ai-query-review/README.md) for join grain, metric contracts, repair feedback and catalog candidates.
+
 ## Quick start
 
 ### 1. Native CLI, HTTP sidecar & MCP server (Rust)

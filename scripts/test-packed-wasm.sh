@@ -9,7 +9,8 @@ package="$stage/packages/wasm"
 mkdir -p "$package/test"
 tar -xzf "$1" -C "$package" --strip-components=1
 test -s "$package/wasm/sqlward_wasm.wasm"
-cp "$root/packages/wasm/test/contract.test.js" "$package/test/"
+cp "$root"/packages/wasm/test/*.test.js "$package/test/"
+ln -s "$root/examples" "$stage/examples"
 ln -s "$root/native" "$stage/native"
 if [[ -d "$root/benchmarks" ]]; then ln -s "$root/benchmarks" "$stage/benchmarks"; fi
 if [[ -n "${2:-}" ]]; then
@@ -19,4 +20,4 @@ if [[ -n "${2:-}" ]]; then
     exit 1
   fi
 fi
-SQLWARD_WASM_PATH="$package/wasm/sqlward_wasm.wasm" node --test "$package/test/contract.test.js"
+SQLWARD_WASM_PATH="$package/wasm/sqlward_wasm.wasm" node --test "$package"/test/*.test.js

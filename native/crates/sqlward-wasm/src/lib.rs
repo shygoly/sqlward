@@ -930,6 +930,16 @@ pub unsafe extern "C" fn sw_wasm_interop_verify(ptr: *const u8, len: usize) -> i
 /// # Safety
 /// `ptr` must point to `len` valid bytes in WASM linear memory.
 #[no_mangle]
+pub unsafe extern "C" fn sw_wasm_query_facts(ptr: *const u8, len: usize) -> i32 {
+    use sqlward_adapter_polyglot::query_review::{query_facts, QueryRequest};
+    run_single_json(ptr, len, |s| {
+        dispatch_adapter_bounded::<QueryRequest, _, _>(s, query_facts)
+    })
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
 pub unsafe extern "C" fn sw_wasm_context_retrieve(ptr: *const u8, len: usize) -> i32 {
     run_single_json(ptr, len, |s| {
         dispatch_adapter_bounded::<SemanticContextRequest, _, _>(s, retrieve_semantic_context)

@@ -23,6 +23,7 @@
   },
   "files": [
     "index.js",
+    "query-review.js",
     "index.d.ts",
     "wasm-worker.js",
     "wasm/sqlward_wasm.wasm",
@@ -49,7 +50,7 @@
   "scripts": {
     "stage-wasm": "node -e \"const fs=require('fs'),p=require('path');const dst=p.resolve('wasm/sqlward_wasm.wasm');const srcs=[p.resolve('../../native/target/wasm32-unknown-unknown/release/sqlward_wasm.wasm'),p.resolve('../../evidence/phase2/artifacts/wasm/sqlward_wasm.wasm')];const src=srcs.find((s)=>fs.existsSync(s));if(src){fs.mkdirSync(p.dirname(dst),{recursive:true});fs.copyFileSync(src,dst);}if(!fs.existsSync(dst)){throw new Error('Missing wasm/sqlward_wasm.wasm; build sqlward-wasm first');}for(const f of ['LICENSE','NOTICE']){const s=p.resolve('../../'+f);if(fs.existsSync(s))fs.copyFileSync(s,p.resolve(f));}\"",
     "prepack": "npm run stage-wasm",
-    "test": "node --test test/contract.test.js"
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=20"

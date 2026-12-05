@@ -6,6 +6,7 @@
 pub mod column_deps;
 mod insert_lineage;
 pub mod policy_facts;
+pub mod query_review;
 
 pub use column_deps::{extract_statement_column_deps, ColumnAclCatalog, ColumnDepExtraction};
 pub use policy_facts::{

@@ -1,3 +1,4 @@
+import { runQueryReview, extractQueryCandidate } from "./query-review.js";
 /**
  * Offline Node & WASM runtime SDK (`@szdatatalk/sqlward`, v0.3.3).
  *
@@ -557,6 +558,12 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     },
     verifyInterop(request) {
       return callSingleJson(ex.sw_wasm_interop_verify, request);
+    },
+    reviewQuery(request) {
+      return runQueryReview(request, payload => callSingleJson(ex.sw_wasm_query_facts, payload));
+    },
+    extractQueryCandidate(request) {
+      return extractQueryCandidate(request, payload => callSingleJson(ex.sw_wasm_query_facts, payload));
     },
     retrieveContext(request) {
       return callSingleJson(ex.sw_wasm_context_retrieve, request);

@@ -189,6 +189,42 @@ export interface DbtDiffRequest {
   head: DbtProjectSnapshot | Record<string, unknown>;
 }
 
+export interface QueryKey { table: string; column: string }
+export interface QueryRelationship {
+  left: QueryKey; right: QueryKey;
+  cardinality: "one-to-one" | "one-to-many" | "many-to-one" | "many-to-many";
+}
+export interface QueryCatalog {
+  version: string;
+  relations: Record<string, { columns: string[]; primaryKey?: string[]; partitionKeys?: string[] }>;
+  metrics?: Array<{ id: string; baseTable: string; grain: string; dialect: string; sql: string; dialectSql?: Record<string, string> }>;
+  relationships?: QueryRelationship[];
+}
+export interface QueryReviewRequest {
+  catalog: QueryCatalog; sql?: string; dialect?: string; metricId?: string; relatedTables?: string[];
+  previousSql?: string; targetDialect?: string;
+}
+export interface QueryReviewContext {
+  catalogVersion: string; metricId: string | null; grain: string | null; baseTable: string | null;
+  entityKey: string[]; approvedSql: string | null; candidateMetrics: Array<{id: string; grain: string}>;
+  paths: Array<{to: string; steps: Array<{from: string; to: string; link: QueryRelationship}> | null}>;
+}
+export interface QueryColumn { column: string; qualifier: string | null; span: [number, number] | null }
+export interface QueryDiagnostic { code: string; location: string; hint: string; severity: "review" | "advisory"; span?: [number, number] }
+export type QueryReviewResult = QueryReviewContext & ({status: "CONTEXT"} | {
+  status: "MATCH" | "REVIEW"; diagnostics: QueryDiagnostic[];
+  bindings: Array<QueryColumn & {source: QueryKey | null}>;
+  groupBy: string[]; projections: string[]; predicate: string | null;
+  targetSql: string | null; translationStatus: "TARGET_PARSED" | "APPROVED_TARGET" | "TARGET_REVIEW_REQUIRED" | null;
+  repair?: {before: string; after: string; clearedCodes: string[]};
+});
+export interface QueryCandidateRequest { sql: string; dialect?: string; sourceId: string; revision: string }
+export interface QueryCandidate {
+  status: "CANDIDATE"; sourceId: string; revision: string; sql: string; dialect: string;
+  relations: Array<{name: string; qualifier: string}>; joinKeys: Array<QueryColumn[] | null>;
+  projections: string[]; predicate: string | null; groupBy: string[];
+}
+
 export interface DbtSnapshotDiff {
   modified_nodes: Array<{ unique_id: string; before_sha256: string; after_sha256: string }>;
   contract_version: string;
@@ -391,6 +427,8 @@ export interface SqlWardWasmInstance {
   verifyInterop(request: Record<string, unknown> | string): Record<string, unknown>;
 
   /** Retrieve ranked, sensitivity-redacted semantic schema context for Text-to-SQL prompts. */
+  reviewQuery(request: QueryReviewRequest): QueryReviewResult;
+  extractQueryCandidate(request: QueryCandidateRequest): QueryCandidate;
   retrieveContext(request: Record<string, unknown> | string): Record<string, unknown>;
 
   /** Compute canonical SHA-256 lineage graph digest from column edges. */
