@@ -1,27 +1,23 @@
-# Semantic compiler family roadmap
+# Shared semantic compiler roadmap
 
-Baseline: SQLWard main `78d46af60857ecdf178722993cd43eaee17e269c`. This is a proposal set, not completed implementation. Existing changes and public v1 contracts remain in place.
+SQLWard owns the five general-purpose compiler changes below. DataGovernance owns the enterprise semantic registry, write mapping, constraint compilation, ETL workflow, MIMIC/OMOP pilot and dbt generation. This supersedes the initial ten-change allocation in PR #9; transferred specifications are available in [DataGovernance PR #15](https://github.com/shygoly/datagovernance/pull/15). Do not implement a duplicate ETL compiler, registry or runtime here.
 
-| Priority | Change | Depends on |
+| Priority | Change | Dependencies |
 | --- | --- | --- |
-| P0 | [extract-shared-semantic-core](./extract-shared-semantic-core/proposal.md) | — |
+| P0 | [extract-shared-semantic-core](./extract-shared-semantic-core/proposal.md) | None |
 | P0 | [decouple-ontology-and-schema-mapping](./decouple-ontology-and-schema-mapping/proposal.md) | extract-shared-semantic-core |
 | P0 | [add-typed-schema-catalog](./add-typed-schema-catalog/proposal.md) | extract-shared-semantic-core |
 | P0 | [add-relational-plan-ir](./add-relational-plan-ir/proposal.md) | extract-shared-semantic-core, add-typed-schema-catalog |
-| P0 | [harden-semantic-compiler-validation](./harden-semantic-compiler-validation/proposal.md) | — |
-| P1 | [add-bidirectional-mapping-contract](./add-bidirectional-mapping-contract/proposal.md) | decouple-ontology-and-schema-mapping, add-typed-schema-catalog, add-relational-plan-ir, harden-semantic-compiler-validation |
-| P1 | [add-semantic-constraint-engine](./add-semantic-constraint-engine/proposal.md) | decouple-ontology-and-schema-mapping, add-typed-schema-catalog, add-relational-plan-ir |
-| P1 | [add-etl-workflow-ir](./add-etl-workflow-ir/proposal.md) | add-relational-plan-ir, add-bidirectional-mapping-contract, add-semantic-constraint-engine, harden-semantic-compiler-validation |
-| P1 | [add-mimic-omop-compiler-pilot](./add-mimic-omop-compiler-pilot/proposal.md) | add-etl-workflow-ir |
-| P2 | [add-etl-dbt-emitter](./add-etl-dbt-emitter/proposal.md) | add-etl-workflow-ir, add-mimic-omop-compiler-pilot |
+| P0 | [harden-semantic-compiler-validation](./harden-semantic-compiler-validation/proposal.md) | None; run in parallel |
 
-## Sequencing and ownership
+## Transferred ownership
 
-Start hardening in parallel with extracting the reusable core. Land catalog and ontology separation before typed relational plans and mapping/constraint work. ETL DAG requires the strict validation gate. The pilot proves the batch SQL path before dbt expansion. Keep the ETL compiler experimental within SQLWard until shared APIs and evidence are stable; DataGovernance owns execution, secrets, tenancy, approvals and runtime evidence. EvolutionKit may consume versioned change and evaluation evidence, not participate in the trusted compiler path. Do not migrate existing users or release packages merely by merging these proposals.
+- `add-bidirectional-mapping-contract`: DataGovernance
+- `add-semantic-constraint-engine`: DataGovernance
+- `add-etl-workflow-ir`: DataGovernance
+- `add-mimic-omop-compiler-pilot`: DataGovernance
+- `add-etl-dbt-emitter`: DataGovernance
 
-## Global acceptance
+## Boundaries
 
-- No regressions in v1 public contracts, dialect query goldens, multi-fact and PII checks.
-- No unknown or unapproved mapping, incomplete lineage or missing strict write authorization is represented as executable.
-- Deterministic digests, versioned contracts, actionable diagnostics and native/WASM parity for supported capabilities.
-- Pilot uses permitted data and reviewed mappings; document coverage and run independently reproducible tests.
+SQLWard remains an offline Rust/WASM compiler with versioned contracts, explicit diagnostics, SQL binding/lineage/policy hooks and compatible v1 public interfaces. Generic mapping primitives and typed expressions may be shared, but persistent asset management, approved write contracts, domain mappings, execution orchestration and enterprise authorization belong in DataGovernance. No new public package/repository, database, or service is required. Downstream implementation must pin accepted compiler contracts and versions. Preserve existing golden behavior and add native/WASM parity and fail-closed negative tests. These changes are proposals, not implemented features; no tests or publication are claimed.
