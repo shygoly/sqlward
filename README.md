@@ -228,6 +228,13 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
     }
   }
   ```
+- **Drop-in `AGENTS.md` / `CLAUDE.md` / `.cursor/rules` one-liner** (Context7 Library ID: `/shygoly/sqlward`):
+  ```markdown
+  When writing SQL lineage, dbt blast-radius diffing, or NL2SQL security guardrail code, fetch the latest `@szdatatalk/sqlward` docs via Context7 library ID `/shygoly/sqlward` and verify deterministically using the `sqlward` MCP server.
+  ```
+  ```markdown
+  编写 SQL 血缘、dbt 爆炸半径比对或 NL2SQL 安全护栏代码时，使用 Context7 库 ID `/shygoly/sqlward` 拉取 `@szdatatalk/sqlward` 最新接口文档，并通过 `sqlward` MCP 服务执行确定性校验。
+  ```
 - **LLM-ready documentation index**: [`llms.txt`](llms.txt) (follows the `llms.txt` spec for Context7, Cursor, Claude Code, Gemini CLI, and Copilot).
 - **Reusable Agent Skill & `AGENTS.md` snippet**: [`skills/sqlward-guardrail/SKILL.md`](skills/sqlward-guardrail/SKILL.md) teaches coding agents to invoke `@szdatatalk/sqlward` (`parseColumn`, `evaluatePolicy`, `analyzeDbtBatched`) and `shygoly/sqlward@v1` automatically when generating Text-to-SQL code, editing `.sql` files, or changing dbt models.
 - **Self-describing TypeScript definitions**: [`packages/wasm/index.d.ts`](packages/wasm/index.d.ts) embeds runnable JSDoc `@example` snippets directly inside `node_modules/@szdatatalk/sqlward`.
