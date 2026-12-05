@@ -116,6 +116,8 @@ const decision = sw.evaluatePolicy({
 
 Available on [GitHub Marketplace](https://github.com/marketplace/actions/sqlward-sql-lineage-security-gate) as `shygoly/sqlward@v1` — zero database connections, zero credentials, zero Python setup, runs purely offline in WebAssembly.
 
+> **Want to try it in 60 seconds?** Click **Use this template** on the standalone starter repo [**`shygoly/sqlward-dbt-duckdb-starter`**](https://github.com/shygoly/sqlward-dbt-duckdb-starter) (pre-wired with DuckDB dbt models, `shygoly/sqlward@v1` PR gate, strict PII ACL policy, `.mcp.json`, and `AGENTS.md`).
+
 #### Scenario A: Zero-Config SQL Security Gate ([`sql-security-gate.yml`](examples/github-workflows/sql-security-gate.yml))
 
 Blocks destructive writes (`DELETE`/`UPDATE`/`INSERT`/`MERGE`), DDL (`DROP`/`TRUNCATE`), dynamic SQL (`EXECUTE`/`PREPARE`), locking hints, and disallowed functions:

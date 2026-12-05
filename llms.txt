@@ -10,6 +10,7 @@
 - npm TypeScript HTTP SDK: `@szdatatalk/sqlward-sdk`
 - Agent Skill one-line install (`skills.sh`): `npx skills add shygoly/sqlward`
 - Context7 Library ID: `/shygoly/sqlward`
+- Standalone GitHub Template Repo: `https://github.com/shygoly/sqlward-dbt-duckdb-starter` (dbt + DuckDB + `shygoly/sqlward@v1` + `.mcp.json`)
 - GitHub Marketplace Action: `shygoly/sqlward@v1` (`https://github.com/marketplace/actions/sqlward-sql-lineage-security-gate`)
 - Native CLI / HTTP / MCP binary: `sqlward` (Rust workspace in `native/`)
 
