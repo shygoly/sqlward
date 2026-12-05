@@ -349,6 +349,7 @@ pub struct PolicyEvaluationInput {
 
 const SUPPORTED_DIALECTS: &[&str] = &[
     "postgres",
+    "duckdb",
     "postgresql",
     "pg",
     "mysql",

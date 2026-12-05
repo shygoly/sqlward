@@ -489,6 +489,39 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
     evictPolicySnapshot(request) {
       return callSingleJson(ex.sw_wasm_evict_policy, request);
     },
+    prepareSemanticSnapshot(requestOrOntology, physicalSchema, policySnapshot) {
+      let payload = requestOrOntology;
+      if (
+        arguments.length >= 2 ||
+        (requestOrOntology &&
+          typeof requestOrOntology === "object" &&
+          !("ontologySnapshot" in requestOrOntology) &&
+          "schemaVersion" in requestOrOntology)
+      ) {
+        payload = {
+          ontologySnapshot: requestOrOntology,
+          physicalSchema: physicalSchema ?? {},
+          ...(policySnapshot !== undefined ? { policySnapshot } : {}),
+        };
+      }
+      return callSingleJson(ex.sw_wasm_prepare_semantic_snapshot, payload);
+    },
+    compileSemanticQuery(requestOrHandle, query, principal) {
+      let payload = requestOrHandle;
+      if (typeof requestOrHandle === "string" && arguments.length >= 2) {
+        payload = {
+          handle: requestOrHandle,
+          query,
+          ...(principal !== undefined ? { principal } : {}),
+        };
+      }
+      return callSingleJson(ex.sw_wasm_compile_semantic_query, payload);
+    },
+    evictSemanticSnapshot(requestOrHandle) {
+      const payload =
+        typeof requestOrHandle === "string" ? { handle: requestOrHandle } : requestOrHandle;
+      return callSingleJson(ex.sw_wasm_evict_semantic_snapshot, payload);
+    },
     verifyReceipt(request) {
       return callSingleJson(ex.sw_wasm_receipt_verify, request);
     },

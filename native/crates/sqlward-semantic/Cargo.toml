@@ -1,0 +1,25 @@
+[package]
+name = "sqlward-semantic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Deterministic offline semantic ontology compiler (OntologySnapshot + SemanticQuery -> dialect SQL + lineage + policy)"
+
+[dependencies]
+polyglot-sql = { version = "=0.14.4", default-features = false, features = [
+    "dialect-postgresql",
+    "dialect-duckdb",
+    "dialect-mysql",
+    "ast-tools",
+    "generate",
+] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+sqlward-adapter-polyglot = { workspace = true }
+sqlward-adapters = { workspace = true }
+sqlward-binding = { workspace = true }
+sqlward-policy = { workspace = true }
+thiserror = { workspace = true }

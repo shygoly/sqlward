@@ -140,7 +140,7 @@ pub fn extract_statement_column_deps(
 
 fn norm_ident(id: &Identifier, dialect: &str) -> String {
     let d = dialect.to_ascii_lowercase();
-    if matches!(d.as_str(), "postgres" | "postgresql" | "pg") {
+    if matches!(d.as_str(), "postgres" | "postgresql" | "pg" | "duckdb") {
         fold_ident(&id.name, dialect, id.quoted).unwrap_or_else(|_| id.name.clone())
     } else if d == "oracle" {
         if id.quoted {

@@ -15,6 +15,7 @@ sqlward-lineage = { path = "../sqlward-lineage" }
 # TSQL brackets / hive / spark / mysql family remain covered.
 polyglot-sql = { version = "=0.14.4", default-features = false, features = [
     "dialect-postgresql",
+    "dialect-duckdb",
     "dialect-mysql",
     "dialect-doris",
     "dialect-starrocks",

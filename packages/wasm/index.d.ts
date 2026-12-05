@@ -272,6 +272,180 @@ export interface WasmVersionInfo {
   [key: string]: unknown;
 }
 
+
+export type SemanticTableRole = "FACT" | "LOOKUP" | "DIMENSION" | "BRIDGE";
+export type SemanticObjectType = "METRIC" | "DIMENSION" | "ATTRIBUTE";
+export type SemanticMetricKind = "BASE" | "DERIVED";
+export type SemanticAggregationKind = "SUM" | "COUNT" | "COUNT_DISTINCT" | "AVG" | "MIN" | "MAX";
+export type SemanticMappingRole = "MEASURE" | "KEY" | "DESC" | "TIME" | "FILTER";
+export type SemanticCardinality = "1:1" | "N:1" | "1:N" | "N:M";
+export type SemanticJoinType = "LEFT" | "INNER";
+export type SemanticPlannerMode = "STAR_JOIN" | "MULTI_FACT_CTE";
+export type SemanticTimeGrain = "DAY" | "WEEK" | "MONTH" | "QUARTER" | "YEAR";
+export type SemanticFilterOp =
+  | "EQ"
+  | "NEQ"
+  | "GT"
+  | "GTE"
+  | "LT"
+  | "LTE"
+  | "IN"
+  | "NOT_IN"
+  | "LIKE"
+  | "IS_NULL"
+  | "IS_NOT_NULL";
+
+export type PhysicalSchema = Record<string, string[]>;
+
+export interface LogicalTable {
+  logicalTableId: string;
+  tableRole: SemanticTableRole;
+  physicalRelation?: string | null;
+  customViewSql?: string | null;
+}
+
+export interface SemanticFilter {
+  objectCode: string;
+  op: SemanticFilterOp;
+  values?: Array<string | number | boolean | null>;
+}
+
+export interface SemanticObjectSpec {
+  metricKind?: SemanticMetricKind | null;
+  aggregation?: SemanticAggregationKind | null;
+  numeratorObjectCode?: string | null;
+  denominatorObjectCode?: string | null;
+  defaultFilters?: SemanticFilter[];
+  allowedDimensions?: string[];
+  [key: string]: unknown;
+}
+
+export interface SemanticObject {
+  objectCode: string;
+  objectType: SemanticObjectType;
+  maxSensitivity?: string | null;
+  spec?: SemanticObjectSpec;
+}
+
+export interface SemanticMapping {
+  objectCode: string;
+  mappingRole: SemanticMappingRole;
+  logicalTableId: string;
+  physicalColumn?: string | null;
+  expressionSql?: string | null;
+  valueNormalization?: Record<string, string> | null;
+  priority?: number;
+}
+
+export interface SemanticJoinSpec {
+  leftColumn: string;
+  rightColumn: string;
+  joinType?: SemanticJoinType;
+}
+
+export interface SemanticLink {
+  fromLogicalTableId: string;
+  toLogicalTableId: string;
+  linkType?: string;
+  cardinality: SemanticCardinality;
+  joinSpecs: SemanticJoinSpec[];
+}
+
+export interface OntologySnapshot {
+  schemaVersion: "1.0.0";
+  snapshotId: string;
+  dialect: "postgres" | "duckdb" | "mysql" | string;
+  logicalTables: LogicalTable[];
+  objects: SemanticObject[];
+  mappings: SemanticMapping[];
+  links: SemanticLink[];
+  allowedFunctions?: string[];
+  extensions?: Record<string, unknown>;
+}
+
+export interface SemanticDimensionRequest {
+  objectCode: string;
+  timeGrain?: SemanticTimeGrain | null;
+}
+
+export interface SemanticOrderByRequest {
+  objectCode: string;
+  direction?: "ASC" | "DESC";
+}
+
+export interface SemanticQuery {
+  queryId?: string;
+  metrics: string[];
+  dimensions?: SemanticDimensionRequest[];
+  filters?: SemanticFilter[];
+  orderBy?: SemanticOrderByRequest[];
+  limit?: number | null;
+  plannerMode?: SemanticPlannerMode | null;
+}
+
+export interface SemanticDiagnostic {
+  code: string;
+  severity: "ERROR" | "WARNING" | "INFO";
+  message: string;
+  objectCode?: string | null;
+  suggestions?: string[];
+  details?: Record<string, unknown> | null;
+}
+
+export interface SemanticPolicyViolation {
+  code: string;
+  message: string;
+  physicalColumn?: string | null;
+  label?: string | null;
+  policyRule?: string | null;
+}
+
+export interface PrepareSemanticSnapshotRequest {
+  ontologySnapshot: OntologySnapshot;
+  physicalSchema: PhysicalSchema;
+  policySnapshot?: Record<string, unknown> | null;
+}
+
+export interface PrepareSemanticSnapshotResult {
+  status: "OK" | "ERROR";
+  handle: string | null;
+  snapshotId?: string;
+  dialect?: string;
+  snapshotDigest?: string;
+  logicalTableCount?: number;
+  objectCount?: number;
+  mappingCount?: number;
+  linkCount?: number;
+  objectLineage?: Record<string, string[]>;
+  diagnostics: SemanticDiagnostic[];
+}
+
+export interface CompileSemanticQueryRequest {
+  handle: string;
+  query: SemanticQuery;
+  principal?: Record<string, unknown> | null;
+}
+
+export interface CompileSemanticResult {
+  status: "OK" | "DENIED" | "ERROR";
+  dialect: string;
+  sql: string | null;
+  planSummary: {
+    strategy: string;
+    ctes: string[];
+    tablesUsed: string[];
+  };
+  lineage: {
+    physicalColumns: string[];
+    maxSensitivity: string | null;
+  };
+  policyDecision: {
+    allowed: boolean;
+    violations: SemanticPolicyViolation[];
+  };
+  diagnostics: SemanticDiagnostic[];
+}
+
 export interface SqlWardWasmInstance {
   promoted: true;
   maxInputBytes: number;
@@ -425,6 +599,26 @@ export interface SqlWardWasmInstance {
 
   /** Verify offline HMAC-SHA256 control-plane entitlements (`control-plane-interop/v1`). */
   verifyInterop(request: Record<string, unknown> | string): Record<string, unknown>;
+
+
+  /** Prepare and cache an immutable OntologySnapshot v1 against PhysicalSchema and optional PolicySnapshot. */
+  prepareSemanticSnapshot(request: PrepareSemanticSnapshotRequest | string): PrepareSemanticSnapshotResult;
+  prepareSemanticSnapshot(
+    ontologySnapshot: OntologySnapshot,
+    physicalSchema: PhysicalSchema,
+    policySnapshot?: Record<string, unknown> | null,
+  ): PrepareSemanticSnapshotResult;
+
+  /** Deterministically compile a SemanticQuery IR against a prepared snapshot handle with lineage and policy enforcement. */
+  compileSemanticQuery(request: CompileSemanticQueryRequest | string): CompileSemanticResult;
+  compileSemanticQuery(
+    handle: string,
+    query: SemanticQuery,
+    principal?: Record<string, unknown> | null,
+  ): CompileSemanticResult;
+
+  /** Evict a prepared semantic snapshot handle from WASM memory. */
+  evictSemanticSnapshot(request: { handle: string } | string): { evicted: boolean; handle: string };
 
   /** Retrieve ranked, sensitivity-redacted semantic schema context for Text-to-SQL prompts. */
   reviewQuery(request: QueryReviewRequest): QueryReviewResult;

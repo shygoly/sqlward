@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sqlward:contracts:semantic-query:v1",
+  "title": "SemanticQueryV1",
+  "description": "Bounded SemanticQuery IR emitted by LLMs (zero raw SQL generation) and compiled deterministically by SqlWard.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "metrics"
+  ],
+  "properties": {
+    "queryId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "dimensions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DimensionRequest"
+      },
+      "default": []
+    },
+    "filters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FilterRequest"
+      },
+      "default": []
+    },
+    "orderBy": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/OrderByRequest"
+      },
+      "default": []
+    },
+    "limit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "plannerMode": {
+      "type": "string",
+      "enum": [
+        "STAR_JOIN",
+        "MULTI_FACT_CTE"
+      ],
+      "default": "STAR_JOIN",
+      "description": "Optional join planning strategy. Defaults to STAR_JOIN (blocks cross-fact queries); set MULTI_FACT_CTE to enable Split-Aggregate-Stitch Chasm-Trap CTE planning."
+    }
+  },
+  "$defs": {
+    "DimensionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "objectCode"
+      ],
+      "properties": {
+        "objectCode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeGrain": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "DAY",
+                "WEEK",
+                "MONTH",
+                "QUARTER",
+                "YEAR"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "FilterRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "objectCode",
+        "op"
+      ],
+      "properties": {
+        "objectCode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "EQ",
+            "NEQ",
+            "GT",
+            "GTE",
+            "LT",
+            "LTE",
+            "IN",
+            "NOT_IN",
+            "LIKE",
+            "IS_NULL",
+            "IS_NOT_NULL"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default": []
+        }
+      }
+    },
+    "OrderByRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "objectCode"
+      ],
+      "properties": {
+        "objectCode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "ASC",
+            "DESC"
+          ],
+          "default": "ASC"
+        }
+      }
+    }
+  }
+}

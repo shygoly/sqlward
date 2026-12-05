@@ -303,3 +303,28 @@ reports.
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+
+### 6. Deterministic Semantic Ontology Compiler (`prepareSemanticSnapshot` + `compileSemanticQuery`)
+
+Separate probabilistic LLM intent understanding from deterministic SQL compilation via a two-tier workflow:
+
+- **Tier 1 (Default — Zero Raw SQL Generation)**: The LLM emits a bounded `SemanticQuery` JSON IR; SqlWard compiles `(OntologySnapshot, PhysicalSchema, PolicySnapshot, SemanticQuery)` offline in Rust/WASM with AST-level alias qualification, parenthesized `valueNormalization`, `1:N`/`N:M` fan-out blocking (`FANOUT_RISK_UNRESOLVED`), `DERIVED` ratio safe division (`postgres`, `duckdb`, `mysql`), `customViewSql` CTE expansion, and same-process transitive PII policy enforcement.
+- **Tier 2 (Ad-Hoc Fallback)**: Questions requiring constructs outside the ontology fall back to read-only SQL guarded by `bind` + `evaluatePolicyPrepared`.
+
+```js
+import { instantiateWasm } from "@szdatatalk/sqlward";
+
+const sw = await instantiateWasm();
+const { handle } = sw.prepareSemanticSnapshot(ontologySnapshot, physicalSchema, policySnapshot);
+const res = sw.compileSemanticQuery(handle, {
+  queryId: "q-001",
+  metrics: ["net_revenue"],
+  dimensions: [{ objectCode: "region" }, { objectCode: "order_date", timeGrain: "MONTH" }],
+  filters: [{ objectCode: "channel", op: "IN", values: ["ONLINE", "PARTNER"] }],
+  limit: 100,
+}, { principalId: "analyst-1", roles: ["analyst"] });
+// res.status === "OK" | "DENIED" | "ERROR"
+```
+
+See [`examples/semantic-ontology-compiler/README.md`](examples/semantic-ontology-compiler/README.md) and versioned JSON Schemas in [`contracts/ontology-snapshot.v1.schema.json`](contracts/ontology-snapshot.v1.schema.json), [`contracts/semantic-query.v1.schema.json`](contracts/semantic-query.v1.schema.json), and [`contracts/compile-semantic-result.v1.schema.json`](contracts/compile-semantic-result.v1.schema.json).

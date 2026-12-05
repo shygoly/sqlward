@@ -42,6 +42,7 @@ pub fn dialect_type(name: &str) -> Result<DialectType, AdapterError> {
         .ok_or_else(|| AdapterError::UnsupportedDialect(name.to_string()))?;
     Ok(match d {
         "postgres" => DialectType::PostgreSQL,
+        "duckdb" => DialectType::DuckDB,
         "mysql" => DialectType::MySQL,
         "oracle" => DialectType::Oracle,
         "tsql" => DialectType::TSQL,
