@@ -7,6 +7,7 @@ on:
       - "packages/wasm/package.json"
       - "packages/sqlward/package.json"
       - "packages/mcp/package.json"
+      - "packages/mcp/server.json"
       - "packages/glue/package.json"
       - "packages/sdk/package.json"
       - ".github/workflows/publish-npm.yml"
@@ -151,3 +152,63 @@ jobs:
               exit 1
             fi
           done
+
+  publish-mcp-registry:
+    name: Publish io.github.shygoly/sqlward to Official MCP Registry (OIDC)
+    needs: [publish-npm]
+    if: inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check Official MCP Registry & wait for npm mcpName propagation
+        id: mcp_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          SERVER_NAME="$(node -p "require('./packages/mcp/server.json').name")"
+          SERVER_VER="$(node -p "require('./packages/mcp/server.json').version")"
+          NPM_NAME="$(node -p "require('./packages/mcp/package.json').name")"
+          echo "Target MCP Registry entry: ${SERVER_NAME}@${SERVER_VER} (npm: ${NPM_NAME})"
+
+          # Check if this exact version is already registered on Official MCP Registry
+          ENCODED="$(node -p "encodeURIComponent('${SERVER_NAME}')")"
+          if curl -fsSL "https://registry.modelcontextprotocol.io/v0.1/servers/${ENCODED}/versions/${SERVER_VER}" >/dev/null 2>&1; then
+            echo "SKIP: ${SERVER_NAME}@${SERVER_VER} is already published on Official MCP Registry"
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Wait up to 3 minutes for npmjs.org CDN to expose the newly published version with mcpName
+          for i in $(seq 1 18); do
+            MCP_NAME_LIVE="$(curl -fsSL -H "Cache-Control: no-cache" "https://registry.npmjs.org/${NPM_NAME}/${SERVER_VER}" 2>/dev/null | node -e "try{const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.mcpName||'')}catch{}" || true)"
+            if [ "${MCP_NAME_LIVE}" = "${SERVER_NAME}" ]; then
+              echo "Verified live npm ${NPM_NAME}@${SERVER_VER} mcpName=${MCP_NAME_LIVE}"
+              echo "needed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Waiting for npmjs.org to expose ${NPM_NAME}@${SERVER_VER} mcpName (attempt ${i}/18)..."
+            sleep 10
+          done
+          echo "::error::Timed out waiting for ${NPM_NAME}@${SERVER_VER} with mcpName=${SERVER_NAME} on registry.npmjs.org"
+          exit 1
+
+      - name: Install mcp-publisher CLI and publish via GitHub OIDC
+        if: steps.mcp_check.outputs.needed == 'true'
+        working-directory: packages/mcp
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar -xz -C "${RUNNER_TEMP}" mcp-publisher
+          chmod +x "${RUNNER_TEMP}/mcp-publisher"
+          "${RUNNER_TEMP}/mcp-publisher" validate
+          "${RUNNER_TEMP}/mcp-publisher" login github-oidc
+          "${RUNNER_TEMP}/mcp-publisher" publish
+          echo "## Official MCP Registry Publish" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Published \`io.github.shygoly/sqlward\` (\`$(node -p "require('./server.json').version")\`)" >> "$GITHUB_STEP_SUMMARY"

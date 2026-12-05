@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.shygoly/sqlward",
+  "title": "SqlWard SQL Lineage & Security Guardrail",
+  "description": "Offline column-level SQL lineage (8 dialects), dbt blast-radius diff, and SQL guardrails.",
+  "version": "0.3.5",
+  "websiteUrl": "https://github.com/shygoly/sqlward#readme",
+  "repository": {
+    "url": "https://github.com/shygoly/sqlward",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@szdatatalk/sqlward-mcp",
+      "version": "0.3.5",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

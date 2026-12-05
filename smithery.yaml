@@ -1,0 +1,17 @@
+# Smithery configuration file
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    description: Zero configuration required. SqlWard runs 100% offline via Pure-Rust WebAssembly with zero database connections or API keys.
+    properties:
+      wasmPath:
+        type: string
+        description: Optional custom path to sqlward_wasm.wasm (defaults to bundled @szdatatalk/sqlward binary).
+  commandFunction: |-
+    (config) => ({
+      command: 'npx',
+      args: ['-y', '@szdatatalk/sqlward-mcp'],
+      env: config && config.wasmPath ? { SQLWARD_WASM_PATH: config.wasmPath } : {}
+    })
+  exampleConfig: {}

@@ -10,7 +10,7 @@ import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 
 const SERVER_NAME = "@szdatatalk/sqlward-mcp";
-const SERVER_VERSION = "0.3.4";
+const SERVER_VERSION = "0.3.5";
 const SUPPORTED_PROTOCOL_VERSION = "2024-11-05";
 
 const READ_ONLY_ANNOTATIONS = {
