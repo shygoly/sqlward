@@ -6,6 +6,7 @@ on:
     paths:
       - "packages/wasm/package.json"
       - "packages/sqlward/package.json"
+      - "packages/mcp/package.json"
       - "packages/glue/package.json"
       - "packages/sdk/package.json"
       - ".github/workflows/publish-npm.yml"
@@ -43,13 +44,13 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Check whether any of the 4 npm packages has an unpublished version
+      - name: Check whether any of the 5 npm packages has an unpublished version
         id: check
         shell: bash
         run: |
           set -euo pipefail
           PENDING=""
-          for dir in packages/wasm packages/sqlward packages/glue packages/sdk; do
+          for dir in packages/wasm packages/sqlward packages/mcp packages/glue packages/sdk; do
             NAME="$(node -p "require('./${dir}/package.json').name")"
             VER="$(node -p "require('./${dir}/package.json').version")"
             if npm view "${NAME}@${VER}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
@@ -62,7 +63,7 @@ jobs:
           PENDING="$(echo "$PENDING" | xargs)"
           echo "pending=${PENDING}" >> "$GITHUB_OUTPUT"
           if [ -z "$PENDING" ]; then
-            echo "All 4 npm packages are already published at current versions."
+            echo "All 5 npm packages are already published at current versions."
           fi
 
       - name: Install Rust toolchain (wasm32 + clippy + rustfmt)
@@ -80,6 +81,7 @@ jobs:
           (cd native && cargo fmt --all -- --check && cargo clippy --locked --no-deps --workspace -- -D warnings && cargo test --locked --workspace)
           (cd native && cargo build --locked --release -p sqlward-wasm --target wasm32-unknown-unknown)
           (cd packages/wasm && npm run stage-wasm && SQLWARD_WASM_PATH="$PWD/wasm/sqlward_wasm.wasm" npm test)
+          (cd packages/mcp && SQLWARD_WASM_PATH="$PWD/../wasm/wasm/sqlward_wasm.wasm" npm test)
           (cd packages/sdk && npm ci && npm run build && npm test)
           (cd packages/glue && npm ci && npm test)
 
@@ -116,8 +118,8 @@ jobs:
             echo "| --- | --- | --- |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          # Publish in strict dependency order: @szdatatalk/sqlward MUST precede sqlward
-          for dir in packages/wasm packages/sqlward packages/glue packages/sdk; do
+          # Publish in strict dependency order: @szdatatalk/sqlward MUST precede sqlward and sqlward-mcp
+          for dir in packages/wasm packages/sqlward packages/mcp packages/glue packages/sdk; do
             NAME="$(node -p "require('./${dir}/package.json').name")"
             VER="$(node -p "require('./${dir}/package.json').version")"
             if npm view "${NAME}@${VER}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then

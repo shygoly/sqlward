@@ -104,6 +104,7 @@ jobs:
           gzip -9 -k dist/sqlward_wasm.wasm
           (cd packages/wasm && npm run stage-wasm && SQLWARD_WASM_PATH="$PWD/wasm/sqlward_wasm.wasm" npm test && npm pack --pack-destination "$PWD/../../dist")
           (cd packages/sqlward && npm pack --pack-destination "$PWD/../../dist")
+          (cd packages/mcp && SQLWARD_WASM_PATH="$PWD/../wasm/wasm/sqlward_wasm.wasm" npm test && npm pack --pack-destination "$PWD/../../dist")
           (cd packages/glue && npm ci && npm test && npm pack --pack-destination "$PWD/../../dist")
           (cd packages/sdk && npm ci && npm run build && npm test && npm pack --pack-destination "$PWD/../../dist")
           node scripts/generate-sbom.mjs dist
@@ -166,7 +167,7 @@ jobs:
           else
             unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG || true
           fi
-          for tgz in dist/szdatatalk-sqlward-[0-9]*.tgz dist/sqlward-[0-9]*.tgz dist/szdatatalk-sqlward-glue-*.tgz dist/szdatatalk-sqlward-sdk-*.tgz; do
+          for tgz in dist/szdatatalk-sqlward-[0-9]*.tgz dist/sqlward-[0-9]*.tgz dist/szdatatalk-sqlward-mcp-*.tgz dist/szdatatalk-sqlward-glue-*.tgz dist/szdatatalk-sqlward-sdk-*.tgz; do
             [ -f "$tgz" ] || continue
             npm publish "$tgz" --access public --provenance --registry=https://registry.npmjs.org || echo "Skipped or already published: $tgz"
           done
