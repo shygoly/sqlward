@@ -85,7 +85,7 @@ SQLWARD_WASM_PATH=../../native/target/wasm32-unknown-unknown/release/sqlward_was
 ```js
 import { instantiateWasm, analyzeDbtBatched } from "@szdatatalk/sqlward";
 
-const sw = await instantiateWasm("./sqlward_wasm.wasm");
+const sw = await instantiateWasm();
 
 const lineage = sw.parseColumn({
   dialect: "postgres",
