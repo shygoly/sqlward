@@ -318,6 +318,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlward-semantic"
+version = "0.4.0"
+dependencies = [
+ "polyglot-sql",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlward-adapter-polyglot",
+ "sqlward-adapters",
+ "sqlward-binding",
+ "sqlward-policy",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sqlward-wasm"
 version = "0.4.0"
 dependencies = [
@@ -330,6 +345,7 @@ dependencies = [
  "sqlward-ir",
  "sqlward-lineage",
  "sqlward-policy",
+ "sqlward-semantic",
  "wasm-bindgen",
 ]
 
