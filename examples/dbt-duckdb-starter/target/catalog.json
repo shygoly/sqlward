@@ -1,0 +1,40 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/catalog/v1.json",
+    "dbt_version": "1.9.0",
+    "generated_at": "2026-01-01T00:00:00Z",
+    "invocation_id": "starter-seed-0001"
+  },
+  "nodes": {
+    "seed.sqlward_duckdb_starter.raw_orders": {
+      "metadata": { "type": "BASE TABLE", "database": "dev", "schema": "main", "name": "raw_orders" },
+      "columns": {
+        "order_id": { "name": "order_id", "type": "INTEGER", "index": 1 },
+        "customer_id": { "name": "customer_id", "type": "INTEGER", "index": 2 },
+        "order_date": { "name": "order_date", "type": "DATE", "index": 3 },
+        "gross_amount": { "name": "gross_amount", "type": "DOUBLE", "index": 4 },
+        "discount_amount": { "name": "discount_amount", "type": "DOUBLE", "index": 5 }
+      }
+    },
+    "model.sqlward_duckdb_starter.stg_orders": {
+      "metadata": { "type": "VIEW", "database": "dev", "schema": "main", "name": "stg_orders" },
+      "columns": {
+        "order_id": { "name": "order_id", "type": "INTEGER", "index": 1 },
+        "customer_id": { "name": "customer_id", "type": "INTEGER", "index": 2 },
+        "order_date": { "name": "order_date", "type": "DATE", "index": 3 },
+        "gross_amount": { "name": "gross_amount", "type": "DOUBLE", "index": 4 },
+        "discount_amount": { "name": "discount_amount", "type": "DOUBLE", "index": 5 },
+        "net_amount": { "name": "net_amount", "type": "DOUBLE", "index": 6 }
+      }
+    },
+    "model.sqlward_duckdb_starter.mart_daily_revenue": {
+      "metadata": { "type": "BASE TABLE", "database": "dev", "schema": "main", "name": "mart_daily_revenue" },
+      "columns": {
+        "order_date": { "name": "order_date", "type": "DATE", "index": 1 },
+        "order_count": { "name": "order_count", "type": "BIGINT", "index": 2 },
+        "total_net_revenue": { "name": "total_net_revenue", "type": "DOUBLE", "index": 3 }
+      }
+    }
+  },
+  "sources": {}
+}

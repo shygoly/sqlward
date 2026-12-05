@@ -1,0 +1,95 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
+    "dbt_version": "1.9.0",
+    "generated_at": "2026-01-01T00:00:00Z",
+    "invocation_id": "starter-seed-0001",
+    "project_name": "sqlward_duckdb_starter",
+    "project_id": "sqlward_duckdb_starter",
+    "adapter_type": "postgres"
+  },
+  "nodes": {
+    "seed.sqlward_duckdb_starter.raw_orders": {
+      "resource_type": "seed",
+      "package_name": "sqlward_duckdb_starter",
+      "unique_id": "seed.sqlward_duckdb_starter.raw_orders",
+      "name": "raw_orders",
+      "alias": "raw_orders",
+      "database": "dev",
+      "schema": "main",
+      "relation_name": "\"dev\".\"main\".\"raw_orders\"",
+      "original_file_path": "seeds/raw_orders.csv",
+      "depends_on": { "nodes": [], "macros": [] },
+      "columns": {
+        "order_id": { "name": "order_id" },
+        "customer_id": { "name": "customer_id" },
+        "order_date": { "name": "order_date" },
+        "gross_amount": { "name": "gross_amount" },
+        "discount_amount": { "name": "discount_amount" }
+      }
+    },
+    "model.sqlward_duckdb_starter.stg_orders": {
+      "resource_type": "model",
+      "package_name": "sqlward_duckdb_starter",
+      "unique_id": "model.sqlward_duckdb_starter.stg_orders",
+      "name": "stg_orders",
+      "alias": "stg_orders",
+      "database": "dev",
+      "schema": "main",
+      "relation_name": "\"dev\".\"main\".\"stg_orders\"",
+      "original_file_path": "models/staging/stg_orders.sql",
+      "config": { "materialized": "view" },
+      "compiled": true,
+      "compiled_code": "SELECT order_id, customer_id, order_date, gross_amount, discount_amount, gross_amount - discount_amount AS net_amount FROM \"dev\".\"main\".\"raw_orders\"",
+      "depends_on": {
+        "nodes": ["seed.sqlward_duckdb_starter.raw_orders"],
+        "macros": []
+      },
+      "columns": {
+        "order_id": { "name": "order_id" },
+        "customer_id": { "name": "customer_id" },
+        "order_date": { "name": "order_date" },
+        "gross_amount": { "name": "gross_amount" },
+        "discount_amount": { "name": "discount_amount" },
+        "net_amount": { "name": "net_amount" }
+      }
+    },
+    "model.sqlward_duckdb_starter.mart_daily_revenue": {
+      "resource_type": "model",
+      "package_name": "sqlward_duckdb_starter",
+      "unique_id": "model.sqlward_duckdb_starter.mart_daily_revenue",
+      "name": "mart_daily_revenue",
+      "alias": "mart_daily_revenue",
+      "database": "dev",
+      "schema": "main",
+      "relation_name": "\"dev\".\"main\".\"mart_daily_revenue\"",
+      "original_file_path": "models/marts/mart_daily_revenue.sql",
+      "config": { "materialized": "table" },
+      "compiled": true,
+      "compiled_code": "SELECT order_date, COUNT(order_id) AS order_count, SUM(net_amount) AS total_net_revenue FROM \"dev\".\"main\".\"stg_orders\" GROUP BY order_date",
+      "depends_on": {
+        "nodes": ["model.sqlward_duckdb_starter.stg_orders"],
+        "macros": []
+      },
+      "columns": {
+        "order_date": { "name": "order_date" },
+        "order_count": { "name": "order_count" },
+        "total_net_revenue": { "name": "total_net_revenue" }
+      }
+    }
+  },
+  "sources": {},
+  "macros": {},
+  "exposures": {},
+  "metrics": {},
+  "parent_map": {
+    "seed.sqlward_duckdb_starter.raw_orders": [],
+    "model.sqlward_duckdb_starter.stg_orders": ["seed.sqlward_duckdb_starter.raw_orders"],
+    "model.sqlward_duckdb_starter.mart_daily_revenue": ["model.sqlward_duckdb_starter.stg_orders"]
+  },
+  "child_map": {
+    "seed.sqlward_duckdb_starter.raw_orders": ["model.sqlward_duckdb_starter.stg_orders"],
+    "model.sqlward_duckdb_starter.stg_orders": ["model.sqlward_duckdb_starter.mart_daily_revenue"],
+    "model.sqlward_duckdb_starter.mart_daily_revenue": []
+  }
+}
