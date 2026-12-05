@@ -58,7 +58,7 @@ jobs:
           NAME="sqlward-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/${NAME}"
           cp native/target/release/sqlward "dist/${NAME}/sqlward"
-          cp LICENSE THIRD_PARTY_NOTICES.md README.md "dist/${NAME}/"
+          cp LICENSE NOTICE THIRD_PARTY_NOTICES.md README.md "dist/${NAME}/"
           tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
           rm -rf "dist/${NAME}"
       - name: Package archive (Windows)
@@ -71,7 +71,7 @@ jobs:
           NAME="sqlward-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/${NAME}"
           cp native/target/release/sqlward.exe "dist/${NAME}/sqlward.exe"
-          cp LICENSE THIRD_PARTY_NOTICES.md README.md "dist/${NAME}/"
+          cp LICENSE NOTICE THIRD_PARTY_NOTICES.md README.md "dist/${NAME}/"
           powershell.exe -NoProfile -Command "Compress-Archive -Path 'dist/${NAME}' -DestinationPath 'dist/${NAME}.zip' -Force"
           rm -rf "dist/${NAME}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

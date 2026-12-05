@@ -20,7 +20,8 @@
   "files": [
     "src/**",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "keywords": [
     "sqlward",

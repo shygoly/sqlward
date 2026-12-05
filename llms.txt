@@ -1,0 +1,108 @@
+# SqlWard
+
+> Offline, deterministic, zero-Python column-level SQL lineage, dbt blast-radius diff, and fail-closed SQL security guardrail engine in Pure Rust + WebAssembly (Apache-2.0). Never executes SQL and never requires a database connection.
+
+## Packages & Entry Points
+
+- npm WASM runtime (primary): `@szdatatalk/sqlward` (unscoped alias: `sqlward`)
+- npm Native CLI glue: `@szdatatalk/sqlward-glue`
+- npm TypeScript HTTP SDK: `@szdatatalk/sqlward-sdk`
+- GitHub Marketplace Action: `shygoly/sqlward@v1` (`https://github.com/marketplace/actions/sqlward-sql-lineage-security-gate`)
+- Native CLI / HTTP / MCP binary: `sqlward` (Rust workspace in `native/`)
+
+## Supported SQL Dialects
+
+`postgres`, `mysql`, `doris`, `starrocks`, `oracle`, `spark`, `hive`, `tsql`
+
+## Minimal Runnable Examples
+
+### 1. Column-level SQL lineage (`@szdatatalk/sqlward`)
+
+```js
+import { instantiateWasm } from "@szdatatalk/sqlward";
+
+const sw = await instantiateWasm();
+const res = sw.parseColumn({
+  dialect: "postgres",
+  sql: "INSERT INTO dws.orders (id, net) SELECT id, amount - discount FROM ods.orders",
+});
+// res.status === "OK"
+// res.statements[0].edges -> [{ sourceTable, sourceColumn, targetTable, targetColumn, dependencyType }]
+```
+
+### 2. Fail-closed SQL security guardrail (`M6`, Text-to-SQL / CI protection)
+
+```js
+import { instantiateWasm } from "@szdatatalk/sqlward";
+
+const sw = await instantiateWasm();
+const report = sw.evaluatePolicy({
+  dialect: "postgres",
+  sql: "SELECT id, ssn FROM hr.employees",
+  snapshot: {
+    policyId: "pol-v1",
+    policyVersion: "1.0.0",
+    profile: "read-only", // "read-only" | "analysis"
+    deniedLabels: ["PII", "COMPENSATION"],
+    enforceColumnAcl: true,
+    relations: {
+      "hr.employees": {
+        kind: "table",
+        sensitivityLabels: [],
+        columns: ["id", "dept", "ssn"],
+        columnLabels: { ssn: ["PII"] },
+      },
+    },
+  },
+  principal: { principalId: "agent-1", tenantId: "default", roles: ["analyst"] },
+});
+// report.decision === "DENY"
+// report.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"]
+```
+
+### 3. Large dbt project lineage & blast-radius diff (`analyzeDbtBatched`, `diffDbt`, `impactDbt`)
+
+```js
+import fs from "node:fs";
+import { instantiateWasm, analyzeDbtBatched } from "@szdatatalk/sqlward";
+
+const headSnap = await analyzeDbtBatched(
+  {
+    manifest: fs.readFileSync("target/manifest.json", "utf8"),
+    catalog: fs.readFileSync("target/catalog.json", "utf8"),
+    analyze_sql: true,
+  },
+  { batchSize: 50, useWorker: true },
+);
+// headSnap.snapshot_id ("sha256:..."), headSnap.edges.inferred, headSnap.protected_decision_allowed
+
+const sw = await instantiateWasm();
+const diff = sw.diffDbt({ base: baseSnap, head: headSnap });
+const impact = sw.impactDbt({ snapshot: headSnap, origin_node: "model.pkg.orders", direction: "downstream", max_hops: 6 });
+```
+
+### 4. GitHub Action PR Gate (`shygoly/sqlward@v1`)
+
+```yaml
+- uses: shygoly/sqlward@v1
+  with:
+    manifest: target/manifest.json
+    catalog: target/catalog.json
+    base-manifest: base-target/manifest.json
+    sql-paths: sql/
+    dialect: postgres
+    policy-profile: read-only
+```
+
+## Key Docs & Files
+
+- [README.md](README.md): Overview, installation, CLI/WASM/GitHub Action quickstart
+- [action.yml](action.yml): Official GitHub Action inputs & outputs specification
+- [packages/wasm/index.d.ts](packages/wasm/index.d.ts): Full TypeScript types with inline JSDoc examples
+- [skills/sqlward-guardrail/SKILL.md](skills/sqlward-guardrail/SKILL.md): Reusable AI coding-agent skill
+- [examples/github-workflows/sql-security-gate.yml](examples/github-workflows/sql-security-gate.yml): Zero-config SQL PR gate
+- [examples/github-workflows/dbt-pr-blast-radius.yml](examples/github-workflows/dbt-pr-blast-radius.yml): dbt PR blast-radius diff workflow
+- [examples/github-workflows/strict-acl-policy-gate.yml](examples/github-workflows/strict-acl-policy-gate.yml): Strict table & transitive column-ACL gate
+- [examples/github-workflows/sqlward-policy.example.json](examples/github-workflows/sqlward-policy.example.json): Sample M6 policy snapshot
+- [SECURITY.md](SECURITY.md): Security model (zero SQL execution, fail-closed guarantees)
+- [NOTICE](NOTICE): Apache-2.0 attribution notice

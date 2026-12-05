@@ -215,6 +215,12 @@ cd packages/sdk && npm ci && npm run build && npm test
 cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward npm test
 ```
 
+### 5. For AI Coding Agents (`llms.txt` & `SKILL.md`)
+
+- **LLM-ready documentation index**: [`llms.txt`](llms.txt) (follows the `llms.txt` spec for Context7, Cursor, Claude Code, Gemini CLI, and Copilot).
+- **Reusable Agent Skill & `AGENTS.md` snippet**: [`skills/sqlward-guardrail/SKILL.md`](skills/sqlward-guardrail/SKILL.md) teaches coding agents to invoke `@szdatatalk/sqlward` (`parseColumn`, `evaluatePolicy`, `analyzeDbtBatched`) and `shygoly/sqlward@v1` automatically when generating Text-to-SQL code, editing `.sql` files, or changing dbt models.
+- **Self-describing TypeScript definitions**: [`packages/wasm/index.d.ts`](packages/wasm/index.d.ts) embeds runnable JSDoc `@example` snippets directly inside `node_modules/@szdatatalk/sqlward`.
+
 ## Repository layout
 
 - `native/` — 9-crate pure-Rust workspace (`sqlward-ir`, `sqlward-binding`,
@@ -231,6 +237,8 @@ cd ../glue && npm ci && LINEAGEKIT_NATIVE_BIN=../../native/target/debug/sqlward 
 - `action.yml` & `scripts/github-action/` — official Composite GitHub Action
   (dbt lineage diff, blast-radius PR comments, and M6 SQL security gate).
 - `examples/github-workflows/` — copy-paste workflow templates and strict column-ACL policy example.
+- `llms.txt` & `skills/sqlward-guardrail/SKILL.md` — machine-readable docs and reusable coding-agent skill.
+- `NOTICE` — Apache-2.0 attribution notice bundled in all npm packages and release archives.
 - `scripts/generate-sbom.mjs` — zero-dependency CycloneDX 1.5 SBOM generator.
 
 ## Security
@@ -241,5 +249,5 @@ reports.
 
 ## License
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,17 +1,200 @@
+/**
+ * `@szdatatalk/sqlward` — Offline, zero-Python Pure-Rust WebAssembly runtime for
+ * column-level SQL lineage (8 dialects), fail-closed M6 SQL security guardrails,
+ * transitive column ACLs, cryptographic decision receipts, and dbt/OMOP/Robot adapters.
+ *
+ * Never executes SQL and never requires a database connection.
+ *
+ * @example
+ * ```ts
+ * import { instantiateWasm } from "@szdatatalk/sqlward";
+ *
+ * const sw = await instantiateWasm();
+ * const lineage = sw.parseColumn({
+ *   dialect: "postgres",
+ *   sql: "INSERT INTO dws.orders (id, net) SELECT id, amount - discount FROM ods.orders",
+ * });
+ * ```
+ * @packageDocumentation
+ */
+
 export const PROMOTED: true;
 export const CONTRACT_VERSION: "0.3.2";
 export const MAX_WASM_INPUT_BYTES: 1048576;
 export const MAX_WASM_DBT_INPUT_BYTES: 8388608;
+
+/** Supported SQL dialects parsed offline in Rust + WebAssembly. */
+export type SqlDialect =
+  | "postgres"
+  | "mysql"
+  | "doris"
+  | "starrocks"
+  | "oracle"
+  | "spark"
+  | "hive"
+  | "tsql";
 
 export interface LineageEdge {
   sourceTable: string;
   sourceColumn: string;
   targetTable: string;
   targetColumn: string;
-  dependencyType: string;
+  dependencyType: "DIRECT" | "INDIRECT" | "Direct" | "Indirect" | string;
   relation: string;
   transformExpr?: string | null;
   maskingApplied?: boolean;
+}
+
+export interface ParseColumnRequest {
+  dialect: SqlDialect | string;
+  sql: string;
+  catalogSchema?: Record<string, string[]>;
+  defaultSchema?: string;
+  preserveAsWritten?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ParseColumnStatement {
+  statementIndex?: number;
+  status?: string;
+  edges: LineageEdge[];
+  notes?: string[];
+  [key: string]: unknown;
+}
+
+export interface ParseColumnResult {
+  status: "OK" | "INCONCLUSIVE" | "ERROR" | string;
+  statements: ParseColumnStatement[];
+  notes?: string[];
+  [key: string]: unknown;
+}
+
+export interface PolicyRelationMetadata {
+  kind: "table" | "view" | string;
+  sensitivityLabels?: string[];
+  columns?: string[];
+  columnLabels?: Record<string, string[]>;
+  viewSql?: string;
+  [key: string]: unknown;
+}
+
+export interface PolicySnapshot {
+  policyId: string;
+  policyVersion: string;
+  profile: "read-only" | "analysis" | "custom" | string;
+  relations: Record<string, PolicyRelationMetadata>;
+  deniedLabels?: string[];
+  enforceColumnAcl?: boolean;
+  allowMultipleStatements?: boolean;
+  allowWriteStatements?: boolean;
+  allowUnknownFunctions?: boolean;
+  allowUnknownRelations?: boolean;
+  allowedFunctions?: string[];
+  allowedRoles?: string[];
+  allowedTenants?: string[];
+  columnGrants?: Array<{
+    principalOrRole: string;
+    relation: string;
+    column: string;
+    effect: "ALLOW" | "DENY";
+  }>;
+  [key: string]: unknown;
+}
+
+export interface TrustedPrincipal {
+  principalId: string;
+  tenantId: string;
+  roles: string[];
+}
+
+export interface PolicyEvaluationRequest {
+  dialect: SqlDialect | string;
+  sql: string;
+  snapshot: PolicySnapshot;
+  principal: TrustedPrincipal;
+  caseSettingProvided?: boolean;
+  [key: string]: unknown;
+}
+
+export interface PolicyDecisionReport {
+  contractVersion: string;
+  decision: "ALLOW" | "DENY" | string;
+  parseStatus: string;
+  sqlHash: string;
+  statementCount: number;
+  reasonCodes: string[];
+  reasonDetails: string[];
+  diagnostics: unknown[];
+  [key: string]: unknown;
+}
+
+export interface DbtAnalysisRequest {
+  /** Raw dbt `manifest.json` string or parsed JSON object. */
+  manifest: Record<string, unknown> | string;
+  /** Optional raw dbt `catalog.json` string or parsed JSON object. */
+  catalog?: Record<string, unknown> | string | null;
+  /** Optional raw dbt `run_results.json` string or parsed JSON object. */
+  run_results?: Record<string, unknown> | string | null;
+  /** Run SQL column-level lineage extraction on compiled model SQL (default `true`). */
+  analyze_sql?: boolean;
+  analyzeSql?: boolean;
+  [key: string]: unknown;
+}
+
+export interface DbtProjectSnapshot {
+  contract_version: string;
+  operation: string;
+  status: string;
+  snapshot_id: string;
+  evidence_id: string;
+  dialect: string;
+  protected_decision_allowed: boolean;
+  nodes: Array<Record<string, unknown>>;
+  edges: {
+    declared: Array<Record<string, unknown>>;
+    inferred: Array<Record<string, unknown>>;
+  };
+  completeness: {
+    capability_gaps?: string[];
+    [key: string]: unknown;
+  };
+  diagnostics: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+export interface DbtDiffRequest {
+  base: DbtProjectSnapshot | Record<string, unknown>;
+  head: DbtProjectSnapshot | Record<string, unknown>;
+}
+
+export interface DbtSnapshotDiff {
+  contract_version: string;
+  operation: string;
+  base_snapshot_id: string;
+  head_snapshot_id: string;
+  added_nodes: string[];
+  removed_nodes: string[];
+  added_declared_edges: Array<Record<string, unknown>>;
+  removed_declared_edges: Array<Record<string, unknown>>;
+  added_inferred_edges: Array<Record<string, unknown>>;
+  removed_inferred_edges: Array<Record<string, unknown>>;
+}
+
+export interface DbtImpactRequest {
+  snapshot: DbtProjectSnapshot | Record<string, unknown>;
+  origin_node: string;
+  direction?: "downstream" | "upstream" | "both";
+  max_hops?: number;
+}
+
+export interface DbtImpactResult {
+  contract_version: string;
+  operation: string;
+  origin_node: string;
+  direction: string;
+  impacted_nodes: string[];
+  depth_by_node: Record<string, number>;
+  impacted_inferred_columns: string[];
 }
 
 export interface EdgeComparisonReport {
@@ -34,22 +217,122 @@ export interface SqlWardWasmInstance {
   promoted: true;
   maxInputBytes: number;
   maxDbtInputBytes: number;
+
+  /** Return runtime version, supported dialects, and input byte ceilings. */
   versionInfo(): WasmVersionInfo;
-  parseColumn(request: Record<string, unknown> | string): Record<string, unknown>;
-  evaluatePolicy(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /**
+   * Extract deterministic column-level SQL lineage (`DIRECT` / `INDIRECT` edges) offline.
+   *
+   * @example
+   * ```ts
+   * const res = sw.parseColumn({
+   *   dialect: "postgres",
+   *   sql: "INSERT INTO dws.orders (id, net) SELECT id, amount - discount FROM ods.orders",
+   * });
+   * console.log(res.status, res.statements[0].edges);
+   * ```
+   */
+  parseColumn(request: ParseColumnRequest | string): ParseColumnResult;
+
+  /**
+   * Evaluate fail-closed M6 SQL security policy (read-only/analysis/custom profiles,
+   * write/DDL/dynamic-SQL/locking rejection, and transitive view/CTE column ACLs).
+   *
+   * @example
+   * ```ts
+   * const decision = sw.evaluatePolicy({
+   *   dialect: "postgres",
+   *   sql: "DELETE FROM ods.orders",
+   *   snapshot: {
+   *     policyId: "pol-1",
+   *     policyVersion: "1.0.0",
+   *     profile: "read-only",
+   *     relations: { "ods.orders": { kind: "table", sensitivityLabels: [] } },
+   *   },
+   *   principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
+   * });
+   * // decision.decision === "DENY"
+   * ```
+   */
+  evaluatePolicy(request: PolicyEvaluationRequest | string): PolicyDecisionReport;
+
+  /** Compile and cache a `PolicySnapshot` in WASM memory for repeated low-latency evaluations. */
+  preparePolicySnapshot(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Evaluate SQL against a previously prepared cached policy snapshot handle. */
+  evaluatePolicyPrepared(request: Record<string, unknown> | string): PolicyDecisionReport;
+
+  /** Evict a cached prepared policy snapshot from WASM memory. */
+  evictPolicySnapshot(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Verify constant-time HMAC-SHA256 M6 policy decision receipts. */
   verifyReceipt(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Verify sealed workflow evidence bundles. */
   verifyWorkflowEvidence(bundle: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Schema-grounded column binding against a catalog snapshot (`binding-report/v1`). */
   bind(request: Record<string, unknown> | string): Record<string, unknown>;
-  analyzeDbt(request: Record<string, unknown> | string, options?: { slim?: boolean }): Record<string, unknown>;
-  diffDbt(request: Record<string, unknown> | string): Record<string, unknown>;
-  impactDbt(request: Record<string, unknown> | string): Record<string, unknown>;
-  sealDbt(snapshot: Record<string, unknown> | string): Record<string, unknown>;
+
+  /**
+   * Analyze a dbt project (`manifest.json` + optional `catalog.json` / `run_results.json`)
+   * in a single WASM call with automatic lossless slimming (`slim: true` by default).
+   * For large manifests (> 8 MiB after slimming), prefer {@link analyzeDbtBatched}.
+   */
+  analyzeDbt(request: DbtAnalysisRequest | string, options?: { slim?: boolean }): DbtProjectSnapshot;
+
+  /**
+   * Compute structural & column-level lineage diff between base and head dbt snapshots.
+   *
+   * @example
+   * ```ts
+   * const diff = sw.diffDbt({ base: baseSnap, head: headSnap });
+   * console.log(diff.added_nodes, diff.removed_inferred_edges);
+   * ```
+   */
+  diffDbt(request: DbtDiffRequest | string): DbtSnapshotDiff;
+
+  /**
+   * Compute bounded upstream/downstream blast-radius impact from a dbt node.
+   *
+   * @example
+   * ```ts
+   * const impact = sw.impactDbt({
+   *   snapshot: headSnap,
+   *   origin_node: "model.analytics.stg_orders",
+   *   direction: "downstream",
+   *   max_hops: 6,
+   * });
+   * ```
+   */
+  impactDbt(request: DbtImpactRequest | string): DbtImpactResult;
+
+  /** Re-seal canonical `snapshot_id` and `evidence_id` digests on a dbt snapshot. */
+  sealDbt(snapshot: DbtProjectSnapshot | Record<string, unknown> | string): DbtProjectSnapshot;
+
+  /** Profile OMOP CDM 5.4 clinical lineage (`omop-lineage-profile/v1`). */
   profileOmop(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Gate protected clinical column changes (`mapping-impact-analysis/v1`). */
   analyzeMappingImpact(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Query sealed RobotDataOps artifact lineage impact (`robot-artifact-lineage/v1`). */
   queryRobotImpact(query: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Verify offline HMAC-SHA256 control-plane entitlements (`control-plane-interop/v1`). */
   verifyInterop(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Retrieve ranked, sensitivity-redacted semantic schema context for Text-to-SQL prompts. */
+  retrieveContext(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Compute canonical SHA-256 lineage graph digest from column edges. */
   graphDigestFromEdges(edges: LineageEdge[] | string): string;
+
+  /** Traverse downstream impacted columns from a `(table, column)` origin. */
   impactDownstream(edges: LineageEdge[] | string, originTable: string, originColumn: string): unknown;
+
+  /** Traverse upstream source columns for a `(table, column)` target. */
   impactUpstream(edges: LineageEdge[] | string, originTable: string, originColumn: string): unknown;
 }
 
@@ -83,20 +366,59 @@ export function compareEdges(
   expectedDirect: Omit<LineageEdge, "dependencyType">[],
   expectedIndirect: Omit<LineageEdge, "dependencyType">[],
 ): EdgeComparisonReport;
+
+/**
+ * Load and instantiate the bundled Pure-Rust `sqlward_wasm.wasm` module.
+ *
+ * @example
+ * ```ts
+ * import { instantiateWasm } from "@szdatatalk/sqlward";
+ *
+ * const sw = await instantiateWasm();
+ * console.log(sw.versionInfo());
+ * ```
+ */
 export function instantiateWasm(wasmSource?: string | Uint8Array | ArrayBuffer): Promise<SqlWardWasmInstance>;
+
+/** Execute a bounded WASM operation inside an isolated Node Worker thread with timeout & AbortSignal support. */
 export function runWasmWorker(
   operation: WasmWorkerOperation,
   payload: unknown,
   options?: WasmWorkerOptions,
 ): Promise<unknown>;
+
+/** Losslessly strip non-lineage bulk fields from a dbt `manifest.json` while keeping DAG & compiled SQL intact. */
 export function slimDbtManifest(
   manifest: Record<string, unknown> | string,
   options?: { includeCompiledCode?: boolean; onlyModelIds?: string[] | null },
 ): Record<string, unknown>;
+
+/** Losslessly strip non-column metadata from a dbt `catalog.json`. */
 export function slimDbtCatalog(
   catalog: Record<string, unknown> | string | null | undefined,
 ): Record<string, unknown> | null;
+
+/**
+ * Analyze arbitrary-size dbt projects offline with automatic lossless manifest slimming,
+ * Worker batching, and bit-for-bit `snapshot_id` & `evidence_id` parity with single-shot analysis.
+ *
+ * @example
+ * ```ts
+ * import fs from "node:fs";
+ * import { analyzeDbtBatched } from "@szdatatalk/sqlward";
+ *
+ * const snap = await analyzeDbtBatched(
+ *   {
+ *     manifest: fs.readFileSync("target/manifest.json", "utf8"),
+ *     catalog: fs.readFileSync("target/catalog.json", "utf8"),
+ *     analyze_sql: true,
+ *   },
+ *   { batchSize: 50, useWorker: true },
+ * );
+ * console.log(snap.snapshot_id, snap.edges.inferred.length);
+ * ```
+ */
 export function analyzeDbtBatched(
-  request: Record<string, unknown>,
+  request: DbtAnalysisRequest,
   options?: WasmWorkerOptions & { batchSize?: number; maxBatchBytes?: number; useWorker?: boolean },
-): Promise<Record<string, unknown>>;
+): Promise<DbtProjectSnapshot>;
