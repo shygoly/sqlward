@@ -347,7 +347,7 @@ fn requires_case_setting(
 }
 
 fn fold_cte_name(ident: &Identifier, dialect: &str) -> String {
-    if dialect == "postgres" {
+    if matches!(dialect, "postgres" | "duckdb") {
         fold_ident(&ident.name, dialect, ident.quoted)
             .unwrap_or_else(|_| ident.name.to_ascii_lowercase())
     } else if dialect == "oracle" && !ident.quoted {
@@ -368,7 +368,7 @@ fn format_table_ref(
     }
     let qualified = t.schema.is_some() || t.catalog.is_some();
     let fold_part = |id: &Identifier| -> String {
-        if dialect == "postgres" {
+        if matches!(dialect, "postgres" | "duckdb") {
             fold_ident(&id.name, dialect, id.quoted).unwrap_or_else(|_| id.name.clone())
         } else if dialect == "oracle" {
             if id.quoted {
