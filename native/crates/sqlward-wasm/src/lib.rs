@@ -46,6 +46,10 @@ use sqlward_policy::{
     },
     WorkflowEvidenceBundleV1,
 };
+use sqlward_semantic::{
+    compile_semantic_query, prepare_semantic_snapshot, OntologySnapshot, PhysicalSchema,
+    PreparedSemanticSnapshot, SemanticQuery,
+};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::slice;
@@ -517,6 +521,138 @@ pub fn evaluate_policy_prepared_bounded(req_json: &str) -> Result<String, String
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 
+struct WasmSemanticStore {
+    next_id: u64,
+    snapshots: HashMap<String, PreparedSemanticSnapshot>,
+    order: VecDeque<String>,
+}
+
+impl WasmSemanticStore {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            snapshots: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+}
+
+thread_local! {
+    static SEMANTIC_SESSIONS: RefCell<WasmSemanticStore> = RefCell::new(WasmSemanticStore::new());
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareSemanticWasmReq {
+    ontology_snapshot: OntologySnapshot,
+    physical_schema: PhysicalSchema,
+    #[serde(default)]
+    policy_snapshot: Option<PolicySnapshot>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompileSemanticWasmReq {
+    handle: String,
+    query: SemanticQuery,
+    #[serde(default)]
+    principal: Option<TrustedPrincipal>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EvictSemanticWasmReq {
+    handle: String,
+}
+
+pub fn prepare_semantic_snapshot_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: PrepareSemanticWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("prepare semantic json: {e}"))?;
+    match prepare_semantic_snapshot(
+        req.ontology_snapshot,
+        req.physical_schema,
+        req.policy_snapshot,
+    ) {
+        Ok(prepared) => {
+            let summary = prepared.summary();
+            let digest_prefix: String = summary.snapshot_digest.chars().take(12).collect();
+            let handle = SEMANTIC_SESSIONS.with(|cell| {
+                let mut store = cell.borrow_mut();
+                let id = store.next_id;
+                store.next_id = store.next_id.wrapping_add(1);
+                let handle = format!("sem-{id}-{digest_prefix}");
+                if store.snapshots.len() >= MAX_PREPARED_SESSIONS {
+                    if let Some(oldest) = store.order.pop_front() {
+                        store.snapshots.remove(&oldest);
+                    }
+                }
+                store.order.push_back(handle.clone());
+                store.snapshots.insert(handle.clone(), prepared);
+                handle
+            });
+            Ok(json!({
+                "status": "OK",
+                "handle": handle,
+                "snapshotId": summary.snapshot_id,
+                "dialect": summary.dialect,
+                "snapshotDigest": summary.snapshot_digest,
+                "logicalTableCount": summary.logical_table_count,
+                "objectCount": summary.object_count,
+                "mappingCount": summary.mapping_count,
+                "linkCount": summary.link_count,
+                "objectLineage": summary.object_lineage,
+                "diagnostics": [],
+            })
+            .to_string())
+        }
+        Err(err) => Ok(json!({
+            "status": "ERROR",
+            "handle": Value::Null,
+            "diagnostics": err.diagnostics,
+        })
+        .to_string()),
+    }
+}
+
+pub fn compile_semantic_query_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: CompileSemanticWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("compile semantic json: {e}"))?;
+    let result = SEMANTIC_SESSIONS.with(
+        |cell| -> Result<sqlward_semantic::CompileSemanticResult, String> {
+            let store = cell.borrow();
+            let snapshot = store.snapshots.get(&req.handle).ok_or_else(|| {
+                "SEMANTIC_SNAPSHOT_NOT_FOUND: unknown or evicted handle".to_string()
+            })?;
+            Ok(compile_semantic_query(
+                snapshot,
+                &req.query,
+                req.principal.as_ref(),
+            ))
+        },
+    )?;
+    serde_json::to_string(&result).map_err(|e| e.to_string())
+}
+
+pub fn evict_semantic_snapshot_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: EvictSemanticWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("evict semantic json: {e}"))?;
+    let removed = SEMANTIC_SESSIONS.with(|cell| {
+        let mut store = cell.borrow_mut();
+        store.order.retain(|h| h != &req.handle);
+        store.snapshots.remove(&req.handle).is_some()
+    });
+    Ok(json!({ "evicted": removed, "handle": req.handle }).to_string())
+}
+
 pub fn evict_policy_bounded(req_json: &str) -> Result<String, String> {
     if req_json.len() > MAX_WASM_INPUT_BYTES {
         return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
@@ -633,6 +769,21 @@ pub fn sqlward_wasm_version() -> String {
     format!(
         "{WASM_VERSION};ir={IR_SCHEMA_VERSION};maxBytes={MAX_WASM_INPUT_BYTES};sqlParse=true;promoted=true"
     )
+}
+
+#[wasm_bindgen]
+pub fn prepare_semantic_snapshot_json(req_json: &str) -> Result<String, JsValue> {
+    prepare_semantic_snapshot_bounded(req_json).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen]
+pub fn compile_semantic_query_json(req_json: &str) -> Result<String, JsValue> {
+    compile_semantic_query_bounded(req_json).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen]
+pub fn evict_semantic_snapshot_json(req_json: &str) -> Result<String, JsValue> {
+    evict_semantic_snapshot_bounded(req_json).map_err(|e| JsValue::from_str(&e))
 }
 
 #[wasm_bindgen]
@@ -965,6 +1116,27 @@ pub unsafe extern "C" fn sw_wasm_policy_eval_prepared(ptr: *const u8, len: usize
 #[no_mangle]
 pub unsafe extern "C" fn sw_wasm_evict_policy(ptr: *const u8, len: usize) -> i32 {
     run_single_json(ptr, len, evict_policy_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_prepare_semantic_snapshot(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, prepare_semantic_snapshot_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_compile_semantic_query(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, compile_semantic_query_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_evict_semantic_snapshot(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, evict_semantic_snapshot_bounded)
 }
 
 /// # Safety
