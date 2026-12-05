@@ -1,10 +1,14 @@
-name: Publish npm Packages (Auto after CI)
+name: Publish npm Packages (Auto on main)
 
 on:
-  workflow_run:
-    workflows: ["CI (Pure Rust + WASM)"]
-    types: [completed]
+  push:
     branches: [main]
+    paths:
+      - "packages/wasm/package.json"
+      - "packages/sqlward/package.json"
+      - "packages/glue/package.json"
+      - "packages/sdk/package.json"
+      - ".github/workflows/publish-npm.yml"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,16 +28,12 @@ concurrency:
 jobs:
   publish-npm:
     name: Build, verify & publish unpublished npm versions
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     environment: npm
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       # Node 24 ships npm >= 11.5.1, required for npm Trusted Publishing (OIDC).
@@ -65,17 +65,19 @@ jobs:
             echo "All 4 npm packages are already published at current versions."
           fi
 
-      - name: Install Rust wasm32 toolchain
+      - name: Install Rust toolchain (wasm32 + clippy + rustfmt)
         if: steps.check.outputs.pending != ''
         uses: dtolnay/rust-toolchain@stable
         with:
+          components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
-      - name: Build sqlward_wasm.wasm and run package verification
+      - name: Run full Rust + WASM + npm package verification gate
         if: steps.check.outputs.pending != ''
         shell: bash
         run: |
           set -euo pipefail
+          (cd native && cargo fmt --all -- --check && cargo clippy --locked --no-deps --workspace -- -D warnings && cargo test --locked --workspace)
           (cd native && cargo build --locked --release -p sqlward-wasm --target wasm32-unknown-unknown)
           (cd packages/wasm && npm run stage-wasm && SQLWARD_WASM_PATH="$PWD/wasm/sqlward_wasm.wasm" npm test)
           (cd packages/sdk && npm ci && npm run build && npm test)
