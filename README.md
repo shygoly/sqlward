@@ -98,18 +98,48 @@ const dbtSnapshot = await analyzeDbtBatched(
   { wasmPath: "./sqlward_wasm.wasm", batchSize: 50, useWorker: true },
 );
 
-const decision = sw.evaluatePolicy({
-  dialect: "postgres",
-  sql: "DELETE FROM ods.orders",
+// Fail-closed Text-to-SQL / AI gateway guardrail across three trust boundaries:
+// 1) Startup (trusted platform): compile governance schema + PII labels once in WASM
+const { handle } = sw.preparePolicySnapshot({
+  tenantId: "t1",
   snapshot: {
-    policyId: "pol-1",
+    policyId: "pol-ai-readonly",
     policyVersion: "1.0.0",
     profile: "read-only",
-    relations: { "ods.orders": { kind: "table", sensitivityLabels: [] } },
+    deniedLabels: ["PII"],
+    enforceColumnAcl: true,
+    relations: {
+      "ods.orders": { kind: "table", sensitivityLabels: [], columns: ["order_id", "cust_id", "amount"] },
+      "ods.customers": {
+        kind: "table",
+        sensitivityLabels: [],
+        columns: ["cust_id", "city", "phone"],
+        columnLabels: { phone: ["PII"] },
+      },
+    },
   },
-  principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
 });
-// decision.decision === "DENY"
+
+// 2) Per request: gateway injects JWT principal, evaluates untrusted LLM SQL offline
+// Even though the outer SELECT only projects order_id and city (no "phone" in output),
+// SqlWard traces INDIRECT column lineage across the aliased CTE into WHERE and blocks it
+// (also blocks writable CTEs like `WITH p AS (DELETE ...) SELECT ...` and `SELECT *` PII leaks).
+const gate = sw.evaluatePolicyPrepared({
+  handle,
+  dialect: "postgres",
+  principal: { principalId: jwt.sub, tenantId: "t1", roles: ["analyst"] },
+  sql: `
+    WITH base AS (
+      SELECT cust_id, city, phone AS contact_key FROM ods.customers
+    )
+    SELECT o.order_id, b.city
+    FROM ods.orders o
+    JOIN base b ON o.cust_id = b.cust_id
+    WHERE b.contact_key LIKE '138%'
+  `,
+});
+// gate.decision === "DENY"
+// gate.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"]
 ```
 
 ### 3. Official GitHub Action (PR Lineage Diff & SQL Security Gate)

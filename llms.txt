@@ -34,34 +34,52 @@ const res = sw.parseColumn({
 // res.statements[0].edges -> [{ sourceTable, sourceColumn, targetTable, targetColumn, dependencyType }]
 ```
 
-### 2. Fail-closed SQL security guardrail (`M6`, Text-to-SQL / CI protection)
+### 2. Fail-closed SQL security guardrail (`M6`, Text-to-SQL / AI gateway protection)
 
 ```js
 import { instantiateWasm } from "@szdatatalk/sqlward";
 
 const sw = await instantiateWasm();
-const report = sw.evaluatePolicy({
-  dialect: "postgres",
-  sql: "SELECT id, ssn FROM hr.employees",
+
+// 1) Startup (trusted platform): compile governance schema + PII labels once
+const { handle } = sw.preparePolicySnapshot({
+  tenantId: "t1",
   snapshot: {
-    policyId: "pol-v1",
+    policyId: "pol-ai-readonly",
     policyVersion: "1.0.0",
     profile: "read-only", // "read-only" | "analysis"
-    deniedLabels: ["PII", "COMPENSATION"],
+    deniedLabels: ["PII"],
     enforceColumnAcl: true,
     relations: {
-      "hr.employees": {
+      "ods.orders": { kind: "table", sensitivityLabels: [], columns: ["order_id", "cust_id", "amount"] },
+      "ods.customers": {
         kind: "table",
         sensitivityLabels: [],
-        columns: ["id", "dept", "ssn"],
-        columnLabels: { ssn: ["PII"] },
+        columns: ["cust_id", "city", "phone"],
+        columnLabels: { phone: ["PII"] },
       },
     },
   },
-  principal: { principalId: "agent-1", tenantId: "default", roles: ["analyst"] },
 });
-// report.decision === "DENY"
-// report.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"]
+
+// 2) Per request: gateway injects JWT principal, validates untrusted LLM SQL offline
+// Catches cross-CTE aliased PII leaks in WHERE, writable CTEs, and SELECT * expansion
+const gate = sw.evaluatePolicyPrepared({
+  handle,
+  dialect: "postgres",
+  principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
+  sql: `
+    WITH base AS (
+      SELECT cust_id, city, phone AS contact_key FROM ods.customers
+    )
+    SELECT o.order_id, b.city
+    FROM ods.orders o
+    JOIN base b ON o.cust_id = b.cust_id
+    WHERE b.contact_key LIKE '138%'
+  `,
+});
+// gate.decision === "DENY"
+// gate.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"]
 ```
 
 ### 3. Large dbt project lineage & blast-radius diff (`analyzeDbtBatched`, `diffDbt`, `impactDbt`)

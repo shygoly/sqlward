@@ -116,6 +116,28 @@ export interface PolicyEvaluationRequest {
   [key: string]: unknown;
 }
 
+export interface PreparePolicySnapshotRequest {
+  tenantId: string;
+  snapshot: PolicySnapshot;
+  [key: string]: unknown;
+}
+
+export interface PreparedPolicySnapshotResult {
+  handle: string;
+  tenantId?: string;
+  relationCount?: number;
+  [key: string]: unknown;
+}
+
+export interface PreparedPolicyEvaluationRequest {
+  handle: string;
+  dialect: SqlDialect | string;
+  sql: string;
+  principal: TrustedPrincipal;
+  caseSettingProvided?: boolean;
+  [key: string]: unknown;
+}
+
 export interface PolicyDecisionReport {
   contractVersion: string;
   decision: "ALLOW" | "DENY" | string;
@@ -237,31 +259,80 @@ export interface SqlWardWasmInstance {
 
   /**
    * Evaluate fail-closed M6 SQL security policy (read-only/analysis/custom profiles,
-   * write/DDL/dynamic-SQL/locking rejection, and transitive view/CTE column ACLs).
+   * writable-CTE/DDL/dynamic-SQL/locking rejection, `SELECT *` expansion, and
+   * transitive view/CTE column ACLs).
+   *
+   * For multi-request AI gateways, prefer {@link preparePolicySnapshot} once at startup
+   * plus {@link evaluatePolicyPrepared} per request.
    *
    * @example
    * ```ts
    * const decision = sw.evaluatePolicy({
    *   dialect: "postgres",
-   *   sql: "DELETE FROM ods.orders",
+   *   sql: `
+   *     WITH base AS (SELECT cust_id, city, phone AS contact_key FROM ods.customers)
+   *     SELECT o.order_id, b.city
+   *     FROM ods.orders o
+   *     JOIN base b ON o.cust_id = b.cust_id
+   *     WHERE b.contact_key LIKE '138%'
+   *   `,
    *   snapshot: {
-   *     policyId: "pol-1",
+   *     policyId: "pol-ai-readonly",
    *     policyVersion: "1.0.0",
    *     profile: "read-only",
-   *     relations: { "ods.orders": { kind: "table", sensitivityLabels: [] } },
+   *     deniedLabels: ["PII"],
+   *     enforceColumnAcl: true,
+   *     relations: {
+   *       "ods.orders": { kind: "table", sensitivityLabels: [], columns: ["order_id", "cust_id"] },
+   *       "ods.customers": {
+   *         kind: "table",
+   *         sensitivityLabels: [],
+   *         columns: ["cust_id", "city", "phone"],
+   *         columnLabels: { phone: ["PII"] },
+   *       },
+   *     },
    *   },
    *   principal: { principalId: "u1", tenantId: "t1", roles: ["analyst"] },
    * });
    * // decision.decision === "DENY"
+   * // decision.reasonCodes -> ["POLICY_DENIED_SENSITIVITY_LABEL"]
    * ```
    */
   evaluatePolicy(request: PolicyEvaluationRequest | string): PolicyDecisionReport;
 
-  /** Compile and cache a `PolicySnapshot` in WASM memory for repeated low-latency evaluations. */
-  preparePolicySnapshot(request: Record<string, unknown> | string): Record<string, unknown>;
+  /**
+   * Compile and cache a trusted `PolicySnapshot` in WASM memory once at startup
+   * for low-latency per-request evaluation via {@link evaluatePolicyPrepared}.
+   *
+   * @example
+   * ```ts
+   * const { handle } = sw.preparePolicySnapshot({
+   *   tenantId: "t1",
+   *   snapshot: trustedGovernanceSnapshot,
+   * });
+   * ```
+   */
+  preparePolicySnapshot(
+    request: PreparePolicySnapshotRequest | Record<string, unknown> | string,
+  ): PreparedPolicySnapshotResult;
 
-  /** Evaluate SQL against a previously prepared cached policy snapshot handle. */
-  evaluatePolicyPrepared(request: Record<string, unknown> | string): PolicyDecisionReport;
+  /**
+   * Evaluate untrusted SQL against a cached prepared policy snapshot `handle`
+   * using a gateway-verified `principal` (e.g. extracted from JWT/session).
+   *
+   * @example
+   * ```ts
+   * const gate = sw.evaluatePolicyPrepared({
+   *   handle,
+   *   dialect: "postgres",
+   *   principal: { principalId: jwt.sub, tenantId: "t1", roles: ["analyst"] },
+   *   sql: llmGeneratedSql,
+   * });
+   * ```
+   */
+  evaluatePolicyPrepared(
+    request: PreparedPolicyEvaluationRequest | Record<string, unknown> | string,
+  ): PolicyDecisionReport;
 
   /** Evict a cached prepared policy snapshot from WASM memory. */
   evictPolicySnapshot(request: Record<string, unknown> | string): Record<string, unknown>;
