@@ -22,4 +22,5 @@ sqlward-adapter-polyglot = { workspace = true }
 sqlward-adapters = { workspace = true }
 sqlward-binding = { workspace = true }
 sqlward-policy = { workspace = true }
+sqlward-semantic-core = { workspace = true }
 thiserror = { workspace = true }

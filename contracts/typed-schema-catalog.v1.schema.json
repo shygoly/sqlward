@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shygoly/sqlward/contracts/typed-schema-catalog.v1.schema.json",
+  "title": "SqlWard TypedSchemaCatalog v1",
+  "description": "Versioned database-free typed schema catalog with dialect case policy, column types/nullability/defaults/generated flags, keys, provenance, and explicit table/column completeness.",
+  "type": "object",
+  "required": ["schemaVersion", "catalogId", "sourceSystemId", "dialect", "tables"],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "catalogId": { "type": "string", "minLength": 1 },
+    "sourceSystemId": { "type": "string", "minLength": 1 },
+    "dialect": { "type": "string", "minLength": 1 },
+    "casePolicy": { "type": ["string", "null"] },
+    "completeness": {
+      "type": "string",
+      "enum": ["COMPLETE", "PARTIAL", "INCOMPLETE_LEGACY_NAMES_ONLY"]
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["qualifiedName", "columns"],
+        "properties": {
+          "qualifiedName": { "type": "string", "minLength": 1 },
+          "schemaName": { "type": ["string", "null"] },
+          "tableName": { "type": ["string", "null"] },
+          "quoted": { "type": "boolean" },
+          "completeness": {
+            "type": "string",
+            "enum": ["COMPLETE", "PARTIAL", "INCOMPLETE_LEGACY_NAMES_ONLY"]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "quoted": { "type": "boolean" },
+                "rawType": { "type": ["string", "null"] },
+                "dataType": { "type": ["object", "null"] },
+                "nullable": { "type": ["boolean", "null"] },
+                "hasDefault": { "type": ["boolean", "null"] },
+                "isGenerated": { "type": ["boolean", "null"] },
+                "completeness": {
+                  "type": ["string", "null"],
+                  "enum": ["COMPLETE", "PARTIAL", "INCOMPLETE_LEGACY_NAMES_ONLY", null]
+                },
+                "sensitivityLabels": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "primaryKey": { "type": "array", "items": { "type": "string" } },
+          "uniqueKeys": {
+            "type": "array",
+            "items": { "type": "array", "items": { "type": "string" } }
+          },
+          "foreignKeys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["columns", "referencedTable", "referencedColumns"],
+              "properties": {
+                "name": { "type": ["string", "null"] },
+                "columns": { "type": "array", "items": { "type": "string" } },
+                "referencedTable": { "type": "string" },
+                "referencedColumns": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "sensitivityLabels": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "provenance": {
+      "type": ["object", "null"],
+      "properties": {
+        "capturedAt": { "type": ["string", "null"] },
+        "sourceRevision": { "type": ["string", "null"] },
+        "extractor": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

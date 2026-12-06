@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shygoly/sqlward/contracts/ontology-definition.v1.schema.json",
+  "title": "SqlWard OntologyDefinition v1",
+  "description": "Physical- and dialect-independent semantic ontology definition reusable across multiple independently versioned catalogs and mapping sets.",
+  "type": "object",
+  "required": ["schemaVersion", "ontologyId", "version"],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "ontologyId": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "minLength": 1 },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["entityId", "name"],
+        "properties": {
+          "entityId": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "identityAttributes": { "type": "array", "items": { "type": "string" } },
+          "description": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["eventId", "name"],
+        "properties": {
+          "eventId": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "subjectEntityId": { "type": ["string", "null"] },
+          "timestampAttributeId": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "attributes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["attributeId", "objectType"],
+        "properties": {
+          "attributeId": { "type": "string", "minLength": 1 },
+          "ownerId": { "type": ["string", "null"] },
+          "objectType": { "type": "string", "enum": ["METRIC", "DIMENSION", "ATTRIBUTE"] },
+          "semanticType": { "type": ["string", "null"] },
+          "unit": { "type": ["string", "null"] },
+          "maxSensitivity": { "type": ["string", "null"] },
+          "analyticsSpec": { "type": ["object", "null"] }
+        }
+      }
+    },
+    "semanticTypes": { "type": "array", "items": { "type": "string" } },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["relationId", "fromId", "toId", "cardinality"],
+        "properties": {
+          "relationId": { "type": "string", "minLength": 1 },
+          "fromId": { "type": "string", "minLength": 1 },
+          "toId": { "type": "string", "minLength": 1 },
+          "cardinality": { "type": "string", "enum": ["1:1", "N:1", "1:N", "N:M"] },
+          "allowCycle": { "type": "boolean" }
+        }
+      }
+    },
+    "units": { "type": "object", "additionalProperties": { "type": "string" } },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["constraintId", "targetAttributeId", "kind"],
+        "properties": {
+          "constraintId": { "type": "string", "minLength": 1 },
+          "targetAttributeId": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "minLength": 1 },
+          "expression": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "allowedFunctions": { "type": "array", "items": { "type": "string" } },
+    "analyticsExtensions": { "type": "object" }
+  }
+}

@@ -19,8 +19,8 @@ use crate::emitter::{
 };
 use crate::planner::{CteDefinition, JoinPlanner, StarJoinPlanner};
 use crate::types::{
-    AggregationKind, CompileSemanticResult, FilterRequest, MetricKind, ObjectType, PlanSummary,
-    SemanticDiagnostic, SemanticQuery,
+    AggregationKind, CompileOptions, CompileSemanticResult, FilterRequest, MetricKind, ObjectType,
+    PlanSummary, SemanticDiagnostic, SemanticQuery,
 };
 use serde_json::json;
 use sqlward_policy::m6_policy::TrustedPrincipal;
@@ -37,6 +37,23 @@ impl MultiFactCtePlanner {
         query: &SemanticQuery,
         principal: Option<&TrustedPrincipal>,
         emitter: &dyn DialectEmitter,
+    ) -> CompileSemanticResult {
+        self.compile_with_options(
+            snapshot,
+            query,
+            principal,
+            emitter,
+            &CompileOptions::default(),
+        )
+    }
+
+    pub fn compile_with_options(
+        &self,
+        snapshot: &PreparedSemanticSnapshot,
+        query: &SemanticQuery,
+        principal: Option<&TrustedPrincipal>,
+        emitter: &dyn DialectEmitter,
+        options: &CompileOptions,
     ) -> CompileSemanticResult {
         let dialect = emitter.dialect_name().to_string();
 
@@ -411,6 +428,8 @@ impl MultiFactCtePlanner {
             &used_object_codes,
             &multi_plan.hoisted_ctes,
             principal,
+            options.compile_mode,
+            options.expected_policy_digest.as_deref(),
         )
     }
 }

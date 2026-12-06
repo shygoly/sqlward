@@ -17,6 +17,7 @@ sqlward-lineage = { workspace = true }
 sqlward-adapter-polyglot = { workspace = true }
 sqlward-policy = { workspace = true }
 sqlward-adapters = { workspace = true }
+sqlward-semantic-core = { workspace = true }
 sqlward-semantic = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

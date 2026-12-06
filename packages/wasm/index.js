@@ -522,6 +522,15 @@ export async function instantiateWasm(wasmSource = defaultWasmPath()) {
         typeof requestOrHandle === "string" ? { handle: requestOrHandle } : requestOrHandle;
       return callSingleJson(ex.sw_wasm_evict_semantic_snapshot, payload);
     },
+    validateTypedCatalog(request) {
+      return callSingleJson(ex.sw_wasm_validate_typed_catalog, request);
+    },
+    validateDecoupledMapping(request) {
+      return callSingleJson(ex.sw_wasm_validate_decoupled_mapping, request);
+    },
+    lowerRelationalPlan(request) {
+      return callSingleJson(ex.sw_wasm_lower_relational_plan, request);
+    },
     verifyReceipt(request) {
       return callSingleJson(ex.sw_wasm_receipt_verify, request);
     },
