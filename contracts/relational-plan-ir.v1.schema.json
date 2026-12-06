@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shygoly/sqlward/contracts/relational-plan-ir.v1.schema.json",
+  "title": "SqlWard RelationalPlanIr v1",
+  "description": "Versioned typed relational DAG with stable node/column IDs, typed expressions, operators, grain/cardinality metadata, and deterministic SQL lowering.",
+  "type": "object",
+  "required": ["schemaVersion", "planId", "dialect", "rootNodeId", "nodes"],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "planId": { "type": "string", "minLength": 1 },
+    "dialect": { "type": "string", "minLength": 1 },
+    "rootNodeId": { "type": "string", "minLength": 1 },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["nodeId", "op"],
+        "properties": {
+          "nodeId": { "type": "string", "minLength": 1 },
+          "op": { "type": "object", "required": ["op"] },
+          "outputSchema": { "type": "array", "items": { "type": "object" } },
+          "provenance": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "provenance": { "type": "object" }
+  }
+}

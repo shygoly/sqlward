@@ -9,10 +9,11 @@ use crate::expr::{
 use crate::multi_fact::MultiFactCtePlanner;
 use crate::planner::{CteDefinition, GraphEdge, JoinPlan, JoinPlanner, StarJoinPlanner};
 use crate::types::{
-    AggregationKind, CompileSemanticResult, CompileStatus, FilterOp, FilterRequest, LineageSummary,
-    LogicalTable, MetricKind, ObjectType, OntologySnapshot, PhysicalSchema, PlanSummary,
-    PlannerMode, PolicyDecisionSummary, PolicyViolation, SemanticDiagnostic, SemanticMapping,
-    SemanticObject, SemanticQuery, ONTOLOGY_SCHEMA_VERSION,
+    AggregationKind, CompileMode, CompileOptions, CompileSemanticResult, CompileStatus, FilterOp,
+    FilterRequest, LineageSummary, LogicalTable, MetricKind, ObjectType, OntologySnapshot,
+    PhysicalSchema, PlanSummary, PlannerMode, PolicyDecisionSummary, PolicyEvaluationStatus,
+    PolicyViolation, SemanticDiagnostic, SemanticMapping, SemanticObject, SemanticQuery,
+    ONTOLOGY_SCHEMA_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,7 +24,16 @@ use sqlward_policy::m6_policy::{
     evaluate_policy_v1_prepared, PolicyDecision, PolicyEvaluationInput, PolicySnapshot,
     PreparedPolicySnapshot, TrustedPrincipal,
 };
+use sqlward_semantic_core::canonical::canonical_sha256_digest;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub const MAX_LOGICAL_TABLES: usize = 256;
+pub const MAX_SEMANTIC_OBJECTS: usize = 2048;
+pub const MAX_SEMANTIC_MAPPINGS: usize = 4096;
+pub const MAX_SEMANTIC_LINKS: usize = 2048;
+pub const MAX_QUERY_METRICS: usize = 64;
+pub const MAX_QUERY_DIMENSIONS: usize = 64;
+pub const MAX_QUERY_FILTERS: usize = 128;
 
 /// Reusable, immutable, in-memory prepared semantic snapshot.
 #[derive(Debug, Clone)]
@@ -42,6 +52,8 @@ pub struct PreparedSemanticSnapshot {
     pub(crate) custom_views: BTreeMap<String, ParsedCustomView>,
     pub(crate) join_graph: BTreeMap<String, Vec<GraphEdge>>,
     pub(crate) prepared_policy: Option<PreparedPolicySnapshot>,
+    pub policy_digest: Option<String>,
+    pub catalog_digest: String,
     pub(crate) acl_catalog: ColumnAclCatalog,
 }
 
@@ -135,6 +147,21 @@ pub fn prepare_semantic_snapshot(
             "INVALID_SNAPSHOT_ID",
             "snapshotId must be non-empty",
         ));
+    }
+
+    // Bounded resource limits (fail closed before indexing)
+    if ontology.logical_tables.len() > MAX_LOGICAL_TABLES
+        || ontology.objects.len() > MAX_SEMANTIC_OBJECTS
+        || ontology.mappings.len() > MAX_SEMANTIC_MAPPINGS
+        || ontology.links.len() > MAX_SEMANTIC_LINKS
+    {
+        diagnostics.push(SemanticDiagnostic::error(
+            "RESOURCE_LIMIT_EXCEEDED",
+            format!(
+                "OntologySnapshot exceeds bounded resource limits (tables<={MAX_LOGICAL_TABLES}, objects<={MAX_SEMANTIC_OBJECTS}, mappings<={MAX_SEMANTIC_MAPPINGS}, links<={MAX_SEMANTIC_LINKS})"
+            ),
+        ));
+        return Err(PrepareSemanticError { diagnostics });
     }
     let norm_dialect = ontology.dialect.trim().to_ascii_lowercase();
     if default_emitter(&norm_dialect).is_none() {
@@ -355,6 +382,41 @@ pub fn prepare_semantic_snapshot(
         });
     }
 
+    // Detect ambiguous equal-priority mappings for the same (objectCode, mappingRole)
+    for (obj_code, list) in &mappings_by_object {
+        let mut by_role: BTreeMap<String, Vec<&SemanticMapping>> = BTreeMap::new();
+        for m in list {
+            by_role
+                .entry(format!("{:?}", m.mapping_role))
+                .or_default()
+                .push(m);
+        }
+        for (role, role_maps) in by_role {
+            if role_maps.len() >= 2 && role_maps[0].priority == role_maps[1].priority {
+                let first = role_maps[0];
+                let second = role_maps[1];
+                let same_target = first.logical_table_id == second.logical_table_id
+                    && first.physical_column == second.physical_column
+                    && first.expression_sql == second.expression_sql;
+                if !same_target {
+                    diagnostics.push(
+                        SemanticDiagnostic::error(
+                            "AMBIGUOUS_SEMANTIC_MAPPING",
+                            format!(
+                                "Object `{obj_code}` has ambiguous equal-priority ({}) mappings for role `{role}` across `{}` and `{}`",
+                                first.priority, first.logical_table_id, second.logical_table_id
+                            ),
+                        )
+                        .with_object(obj_code),
+                    );
+                }
+            }
+        }
+    }
+
+    // Detect recursive derived metric cycles at prepare time
+    detect_derived_metric_cycles(&objects, &mut diagnostics);
+
     // Propagate derived metric & defaultFilter lineage
     let mut object_lineage: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for obj in objects.values() {
@@ -410,6 +472,52 @@ pub fn prepare_semantic_snapshot(
         }
 
         let join_type = link.join_specs[0].join_type;
+        if link.join_specs.iter().any(|js| js.join_type != join_type) {
+            diagnostics.push(SemanticDiagnostic::error(
+                "INCONSISTENT_COMPOSITE_JOIN_TYPE",
+                format!(
+                    "SemanticLink `{} -> {}` has inconsistent joinType across composite joinSpecs",
+                    link.from_logical_table_id, link.to_logical_table_id
+                ),
+            ));
+            continue;
+        }
+        let mut missing_join_key = false;
+        let from_cols = valid_columns_by_lt.get(&link.from_logical_table_id);
+        let to_cols = valid_columns_by_lt.get(&link.to_logical_table_id);
+        for js in &link.join_specs {
+            let lcol = js.left_column.trim().to_ascii_lowercase();
+            let rcol = js.right_column.trim().to_ascii_lowercase();
+            if lcol.is_empty() || from_cols.map(|c| !c.contains(&lcol)).unwrap_or(true) {
+                diagnostics.push(SemanticDiagnostic::error(
+                    "INVALID_JOIN_KEY_COLUMN",
+                    format!(
+                        "SemanticLink `{} -> {}` leftColumn `{}` does not exist on `{}`",
+                        link.from_logical_table_id,
+                        link.to_logical_table_id,
+                        js.left_column,
+                        link.from_logical_table_id
+                    ),
+                ));
+                missing_join_key = true;
+            }
+            if rcol.is_empty() || to_cols.map(|c| !c.contains(&rcol)).unwrap_or(true) {
+                diagnostics.push(SemanticDiagnostic::error(
+                    "INVALID_JOIN_KEY_COLUMN",
+                    format!(
+                        "SemanticLink `{} -> {}` rightColumn `{}` does not exist on `{}`",
+                        link.from_logical_table_id,
+                        link.to_logical_table_id,
+                        js.right_column,
+                        link.to_logical_table_id
+                    ),
+                ));
+                missing_join_key = true;
+            }
+        }
+        if missing_join_key {
+            continue;
+        }
         let forward_on: Vec<(String, String)> = link
             .join_specs
             .iter()
@@ -462,6 +570,12 @@ pub fn prepare_semantic_snapshot(
             .insert(tbl.to_ascii_lowercase(), cols.clone());
     }
 
+    let policy_digest = policy_snapshot
+        .as_ref()
+        .map(|ps| canonical_sha256_digest(ps).unwrap_or_else(|_| "sha256:error".to_string()));
+    let catalog_digest =
+        canonical_sha256_digest(&physical_schema).unwrap_or_else(|_| "sha256:error".to_string());
+
     let prepared_policy = policy_snapshot.map(|mut ps| {
         for (tbl, cols) in &physical_schema {
             let entry = ps.relations.entry(tbl.to_ascii_lowercase()).or_default();
@@ -505,6 +619,8 @@ pub fn prepare_semantic_snapshot(
         custom_views,
         join_graph,
         prepared_policy,
+        policy_digest,
+        catalog_digest,
         acl_catalog,
     })
 }
@@ -514,6 +630,16 @@ pub fn compile_semantic_query(
     snapshot: &PreparedSemanticSnapshot,
     query: &SemanticQuery,
     principal: Option<&TrustedPrincipal>,
+) -> CompileSemanticResult {
+    compile_semantic_query_with_options(snapshot, query, principal, &CompileOptions::default())
+}
+
+/// Compile a `SemanticQuery` with explicit strictness mode and policy digest pinning.
+pub fn compile_semantic_query_with_options(
+    snapshot: &PreparedSemanticSnapshot,
+    query: &SemanticQuery,
+    principal: Option<&TrustedPrincipal>,
+    options: &CompileOptions,
 ) -> CompileSemanticResult {
     let Some(emitter) = default_emitter(&snapshot.dialect) else {
         return error_result(
@@ -527,11 +653,38 @@ pub fn compile_semantic_query(
             )],
         );
     };
+    if query.metrics.len() > MAX_QUERY_METRICS
+        || query.dimensions.len() > MAX_QUERY_DIMENSIONS
+        || query.filters.len() > MAX_QUERY_FILTERS
+    {
+        return error_result(
+            &snapshot.dialect,
+            vec![SemanticDiagnostic::error(
+                "RESOURCE_LIMIT_EXCEEDED",
+                format!(
+                    "SemanticQuery exceeds bounded limits (metrics<={MAX_QUERY_METRICS}, dimensions<={MAX_QUERY_DIMENSIONS}, filters<={MAX_QUERY_FILTERS})"
+                ),
+            )],
+        );
+    }
     if query.planner_mode == Some(PlannerMode::MultiFactCte) {
-        return MultiFactCtePlanner.compile(snapshot, query, principal, emitter.as_ref());
+        return MultiFactCtePlanner.compile_with_options(
+            snapshot,
+            query,
+            principal,
+            emitter.as_ref(),
+            options,
+        );
     }
     let planner = StarJoinPlanner;
-    compile_semantic_query_with(snapshot, query, principal, &planner, emitter.as_ref())
+    compile_semantic_query_with_all(
+        snapshot,
+        query,
+        principal,
+        &planner,
+        emitter.as_ref(),
+        options,
+    )
 }
 
 /// Compile a `SemanticQuery` using custom `JoinPlanner` and `DialectEmitter` implementations.
@@ -541,6 +694,24 @@ pub fn compile_semantic_query_with(
     principal: Option<&TrustedPrincipal>,
     planner: &dyn JoinPlanner,
     emitter: &dyn DialectEmitter,
+) -> CompileSemanticResult {
+    compile_semantic_query_with_all(
+        snapshot,
+        query,
+        principal,
+        planner,
+        emitter,
+        &CompileOptions::default(),
+    )
+}
+
+fn compile_semantic_query_with_all(
+    snapshot: &PreparedSemanticSnapshot,
+    query: &SemanticQuery,
+    principal: Option<&TrustedPrincipal>,
+    planner: &dyn JoinPlanner,
+    emitter: &dyn DialectEmitter,
+    options: &CompileOptions,
 ) -> CompileSemanticResult {
     let dialect = emitter.dialect_name().to_string();
 
@@ -697,9 +868,12 @@ pub fn compile_semantic_query_with(
         &used_object_codes,
         &join_plan.ctes,
         principal,
+        options.compile_mode,
+        options.expected_policy_digest.as_deref(),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn finalize_compiled_sql(
     snapshot: &PreparedSemanticSnapshot,
     dialect: &str,
@@ -708,15 +882,17 @@ pub(crate) fn finalize_compiled_sql(
     used_object_codes: &BTreeSet<String>,
     custom_view_ctes: &[CteDefinition],
     principal: Option<&TrustedPrincipal>,
+    compile_mode: CompileMode,
+    expected_policy_digest: Option<&str>,
 ) -> CompileSemanticResult {
     let dialect = dialect.to_string();
-    // 5a. Post-compile bind verification (zero column ambiguity)
+    let is_strict = matches!(
+        compile_mode,
+        CompileMode::StrictReadOnly | CompileMode::StrictExecutableWrite
+    );
+    // 5a. Post-compile bind verification (fail-closed on binder error & ambiguity; strict on unresolved)
     let mut bind_schema = snapshot.physical_schema.clone();
     for cte in custom_view_ctes {
-        if let Some(cv) = snapshot.custom_views.values().find(|_| true) {
-            // Register CTE output columns for binding check when present
-            let _ = cv;
-        }
         for (lt_id, cv) in &snapshot.custom_views {
             if crate::planner::cte_name_for_logical_table(lt_id) == cte.cte_name {
                 bind_schema.insert(
@@ -726,32 +902,70 @@ pub(crate) fn finalize_compiled_sql(
             }
         }
     }
-    if let Ok(bind_report) = build_binding_report(&BindingReportRequest {
+    match build_binding_report(&BindingReportRequest {
         dialect: dialect.clone(),
         sql: rendered_sql.clone(),
         default_schema: None,
         catalog_schema: Some(bind_schema),
     }) {
-        let ambig: Vec<_> = bind_report
-            .references
-            .iter()
-            .filter(|r| r.state == BindingState::AmbiguousColumn)
-            .collect();
-        if !ambig.is_empty() {
+        Err(err) => {
             return error_result(
                 &dialect,
                 vec![SemanticDiagnostic::error(
-                    "POST_COMPILE_BIND_AMBIGUITY",
-                    format!(
-                        "Compiled SQL failed post-compile bind with {} ambiguous column reference(s)",
-                        ambig.len()
-                    ),
+                    "POST_COMPILE_BIND_ERROR",
+                    format!("Compiled SQL failed post-compile binding: {err}"),
                 )],
             );
         }
+        Ok(bind_report) => {
+            let ambig: Vec<_> = bind_report
+                .references
+                .iter()
+                .filter(|r| r.state == BindingState::AmbiguousColumn)
+                .collect();
+            if !ambig.is_empty() {
+                return error_result(
+                    &dialect,
+                    vec![SemanticDiagnostic::error(
+                        "POST_COMPILE_BIND_AMBIGUITY",
+                        format!(
+                            "Compiled SQL failed post-compile bind with {} ambiguous column reference(s)",
+                            ambig.len()
+                        ),
+                    )],
+                );
+            }
+            if is_strict {
+                let unresolved: Vec<_> = bind_report
+                    .references
+                    .iter()
+                    .filter(|r| {
+                        matches!(
+                            r.state,
+                            BindingState::UnknownColumn
+                                | BindingState::UnknownTable
+                                | BindingState::InconclusiveSchema
+                                | BindingState::InconclusiveDialect
+                        )
+                    })
+                    .collect();
+                if !unresolved.is_empty() {
+                    return error_result(
+                        &dialect,
+                        vec![SemanticDiagnostic::error(
+                            "POST_COMPILE_BIND_UNRESOLVED",
+                            format!(
+                                "Strict post-compile bind failed with {} unresolved reference(s)",
+                                unresolved.len()
+                            ),
+                        )],
+                    );
+                }
+            }
+        }
     }
 
-    // 5b. Extract transitive physical column lineage & policy facts
+    // 5b. Extract transitive physical column lineage & policy facts (fail-closed on incomplete/bounded errors)
     let facts = extract_policy_facts_with_catalog(
         &rendered_sql,
         &dialect,
@@ -761,6 +975,29 @@ pub(crate) fn finalize_compiled_sql(
         true,
         Some(&snapshot.acl_catalog),
     );
+    if facts.input_bounds_violation.is_some() || facts.ast_limit_violation.is_some() {
+        return error_result(
+            &dialect,
+            vec![SemanticDiagnostic::error(
+                "RESOURCE_LIMIT_EXCEEDED",
+                "Compiled SQL exceeded parser resource bounds during post-compile lineage extraction",
+            )],
+        );
+    }
+    if facts.parse_error.is_some() || facts.has_dynamic_templates {
+        return error_result(
+            &dialect,
+            vec![SemanticDiagnostic::error(
+                "POST_COMPILE_LINEAGE_INCOMPLETE",
+                format!(
+                    "Post-compile lineage extraction incomplete: {}",
+                    facts
+                        .parse_error
+                        .unwrap_or_else(|| "dynamic SQL template detected".to_string())
+                ),
+            )],
+        );
+    }
 
     let mut physical_columns: BTreeSet<String> = BTreeSet::new();
     for code in used_object_codes {
@@ -786,8 +1023,63 @@ pub(crate) fn finalize_compiled_sql(
         max_sensitivity,
     };
 
-    // 5c. Policy enforcement via evaluate_policy_v1_prepared
+    // 5c. Verify policy digest freshness if caller pinned expectedPolicyDigest
+    if let Some(expected_digest) = expected_policy_digest {
+        if snapshot.policy_digest.as_deref() != Some(expected_digest) {
+            return CompileSemanticResult {
+                status: CompileStatus::Denied,
+                dialect,
+                sql: None,
+                plan_summary,
+                lineage,
+                policy_decision: PolicyDecisionSummary {
+                    allowed: false,
+                    violations: vec![PolicyViolation {
+                        code: "STALE_POLICY_DIGEST".into(),
+                        message: format!(
+                            "Expected policyDigest `{expected_digest}`, but prepared snapshot carries `{}`",
+                            snapshot.policy_digest.as_deref().unwrap_or("none")
+                        ),
+                        physical_column: None,
+                        label: None,
+                        policy_rule: None,
+                    }],
+                    evaluation_status: Some(PolicyEvaluationStatus::StalePolicyDigest),
+                    policy_digest: snapshot.policy_digest.clone(),
+                    catalog_digest: Some(snapshot.catalog_digest.clone()),
+                    principal_id: principal.map(|p| p.principal_id.clone()),
+                },
+                diagnostics: Vec::new(),
+            };
+        }
+    }
+
+    // 5d. Policy enforcement via evaluate_policy_v1_prepared
     if let Some(prepared_policy) = &snapshot.prepared_policy {
+        if compile_mode == CompileMode::StrictExecutableWrite && principal.is_none() {
+            return CompileSemanticResult {
+                status: CompileStatus::Denied,
+                dialect,
+                sql: None,
+                plan_summary,
+                lineage,
+                policy_decision: PolicyDecisionSummary {
+                    allowed: false,
+                    violations: vec![PolicyViolation {
+                        code: "MISSING_PRINCIPAL_AUTHORIZATION".into(),
+                        message: "StrictExecutableWrite mode requires explicit principal identity for policy authorization".into(),
+                        physical_column: None,
+                        label: None,
+                        policy_rule: Some(prepared_policy.normalized.policy_id.clone()),
+                    }],
+                    evaluation_status: Some(PolicyEvaluationStatus::MissingPolicy),
+                    policy_digest: snapshot.policy_digest.clone(),
+                    catalog_digest: Some(snapshot.catalog_digest.clone()),
+                    principal_id: None,
+                },
+                diagnostics: Vec::new(),
+            };
+        }
         let eval_input = PolicyEvaluationInput {
             dialect: facts.dialect.clone(),
             sql_hash: sha256_hex(rendered_sql.as_bytes()),
@@ -829,10 +1121,57 @@ pub(crate) fn finalize_compiled_sql(
                 policy_decision: PolicyDecisionSummary {
                     allowed: false,
                     violations,
+                    evaluation_status: Some(PolicyEvaluationStatus::EvaluatedDeny),
+                    policy_digest: snapshot.policy_digest.clone(),
+                    catalog_digest: Some(snapshot.catalog_digest.clone()),
+                    principal_id: principal.map(|p| p.principal_id.clone()),
                 },
                 diagnostics: Vec::new(),
             };
         }
+
+        return CompileSemanticResult {
+            status: CompileStatus::Ok,
+            dialect,
+            sql: Some(rendered_sql),
+            plan_summary,
+            lineage,
+            policy_decision: PolicyDecisionSummary {
+                allowed: true,
+                violations: Vec::new(),
+                evaluation_status: Some(PolicyEvaluationStatus::EvaluatedAllow),
+                policy_digest: snapshot.policy_digest.clone(),
+                catalog_digest: Some(snapshot.catalog_digest.clone()),
+                principal_id: principal.map(|p| p.principal_id.clone()),
+            },
+            diagnostics: Vec::new(),
+        };
+    }
+
+    // No PolicySnapshot attached
+    if compile_mode == CompileMode::StrictExecutableWrite {
+        return CompileSemanticResult {
+            status: CompileStatus::Denied,
+            dialect,
+            sql: None,
+            plan_summary,
+            lineage,
+            policy_decision: PolicyDecisionSummary {
+                allowed: false,
+                violations: vec![PolicyViolation {
+                    code: "MISSING_WRITE_POLICY".into(),
+                    message: "StrictExecutableWrite requires an attached PolicySnapshot bound to catalog and principal; unverified writes are never authorized".into(),
+                    physical_column: None,
+                    label: None,
+                    policy_rule: None,
+                }],
+                evaluation_status: Some(PolicyEvaluationStatus::MissingPolicy),
+                policy_digest: None,
+                catalog_digest: Some(snapshot.catalog_digest.clone()),
+                principal_id: principal.map(|p| p.principal_id.clone()),
+            },
+            diagnostics: Vec::new(),
+        };
     }
 
     CompileSemanticResult {
@@ -844,9 +1183,64 @@ pub(crate) fn finalize_compiled_sql(
         policy_decision: PolicyDecisionSummary {
             allowed: true,
             violations: Vec::new(),
+            evaluation_status: Some(PolicyEvaluationStatus::NotEvaluatedLegacyReadOnly),
+            policy_digest: None,
+            catalog_digest: Some(snapshot.catalog_digest.clone()),
+            principal_id: principal.map(|p| p.principal_id.clone()),
         },
         diagnostics: Vec::new(),
     }
+}
+
+fn detect_derived_metric_cycles(
+    objects: &BTreeMap<String, SemanticObject>,
+    diagnostics: &mut Vec<SemanticDiagnostic>,
+) {
+    let mut state: BTreeMap<&str, u8> = BTreeMap::new();
+    for code in objects.keys() {
+        if state.get(code.as_str()).copied().unwrap_or(0) == 0 {
+            dfs_metric_cycle(code, objects, &mut state, diagnostics);
+        }
+    }
+}
+
+fn dfs_metric_cycle<'a>(
+    code: &'a str,
+    objects: &'a BTreeMap<String, SemanticObject>,
+    state: &mut BTreeMap<&'a str, u8>,
+    diagnostics: &mut Vec<SemanticDiagnostic>,
+) {
+    state.insert(code, 1);
+    if let Some(obj) = objects.get(code) {
+        if obj.spec.metric_kind == Some(MetricKind::Derived) {
+            for dep in [
+                obj.spec.numerator_object_code.as_deref(),
+                obj.spec.denominator_object_code.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some((k, _)) = objects.get_key_value(dep) {
+                    match state.get(k.as_str()).copied().unwrap_or(0) {
+                        1 => {
+                            diagnostics.push(
+                                SemanticDiagnostic::error(
+                                    "CYCLIC_DERIVED_METRIC",
+                                    format!(
+                                        "Derived metric `{code}` introduces a cycle involving `{k}`"
+                                    ),
+                                )
+                                .with_object(code),
+                            );
+                        }
+                        0 => dfs_metric_cycle(k, objects, state, diagnostics),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    state.insert(code, 2);
 }
 
 pub(crate) fn error_result(
@@ -862,6 +1256,10 @@ pub(crate) fn error_result(
         policy_decision: PolicyDecisionSummary {
             allowed: false,
             violations: Vec::new(),
+            evaluation_status: None,
+            policy_digest: None,
+            catalog_digest: None,
+            principal_id: None,
         },
         diagnostics,
     }

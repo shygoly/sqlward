@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shygoly/sqlward/contracts/semantic-mapping-set.v1.schema.json",
+  "title": "SqlWard SemanticMappingSet v1",
+  "description": "Independent versioned mapping binding an OntologyDefinition digest to a TypedSchemaCatalog digest with explicit binding direction.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "mappingSetId",
+    "version",
+    "ontologyId",
+    "ontologyDigest",
+    "catalogId",
+    "catalogDigest",
+    "tableBindings",
+    "fieldMappings"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "mappingSetId": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "minLength": 1 },
+    "ontologyId": { "type": "string", "minLength": 1 },
+    "ontologyDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "catalogId": { "type": "string", "minLength": 1 },
+    "catalogDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "direction": { "type": "string", "enum": ["READ", "WRITE", "BIDIRECTIONAL"] },
+    "tableBindings": { "type": "array", "items": { "type": "object" } },
+    "fieldMappings": { "type": "array", "items": { "type": "object" } },
+    "physicalLinks": { "type": "array", "items": { "type": "object" } }
+  }
+}

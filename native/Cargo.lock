@@ -329,6 +329,18 @@ dependencies = [
  "sqlward-adapters",
  "sqlward-binding",
  "sqlward-policy",
+ "sqlward-semantic-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sqlward-semantic-core"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlward-binding",
  "thiserror 2.0.21",
 ]
 
@@ -346,6 +358,7 @@ dependencies = [
  "sqlward-lineage",
  "sqlward-policy",
  "sqlward-semantic",
+ "sqlward-semantic-core",
  "wasm-bindgen",
 ]
 

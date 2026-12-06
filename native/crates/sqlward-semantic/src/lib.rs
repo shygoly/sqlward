@@ -13,8 +13,9 @@ pub mod planner;
 pub mod types;
 
 pub use compiler::{
-    compile_semantic_query, compile_semantic_query_with, prepare_semantic_snapshot,
-    PrepareSemanticError, PrepareSemanticSummary, PreparedSemanticSnapshot,
+    compile_semantic_query, compile_semantic_query_with, compile_semantic_query_with_options,
+    prepare_semantic_snapshot, PrepareSemanticError, PrepareSemanticSummary,
+    PreparedSemanticSnapshot,
 };
 pub use emitter::{
     default_emitter, DialectEmitter, DuckDbEmitter, FactCtePlan, LogicalQueryPlan,
@@ -22,6 +23,8 @@ pub use emitter::{
 };
 pub use multi_fact::MultiFactCtePlanner;
 pub use planner::{CteDefinition, JoinPlan, JoinPlanner, JoinStep, StarJoinPlanner};
+pub use sqlward_semantic_core as core;
+pub use sqlward_semantic_core::{canonical, catalog, ontology, relational_ir};
 pub use types::*;
 
 #[cfg(test)]

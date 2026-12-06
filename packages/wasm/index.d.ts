@@ -281,6 +281,13 @@ export type SemanticMappingRole = "MEASURE" | "KEY" | "DESC" | "TIME" | "FILTER"
 export type SemanticCardinality = "1:1" | "N:1" | "1:N" | "N:M";
 export type SemanticJoinType = "LEFT" | "INNER";
 export type SemanticPlannerMode = "STAR_JOIN" | "MULTI_FACT_CTE";
+export type SemanticCompileMode = "QUERY_LEGACY" | "STRICT_READ_ONLY" | "STRICT_EXECUTABLE_WRITE";
+export type SemanticPolicyEvaluationStatus =
+  | "EVALUATED_ALLOW"
+  | "EVALUATED_DENY"
+  | "NOT_EVALUATED_LEGACY_READ_ONLY"
+  | "MISSING_POLICY"
+  | "STALE_POLICY_DIGEST";
 export type SemanticTimeGrain = "DAY" | "WEEK" | "MONTH" | "QUARTER" | "YEAR";
 export type SemanticFilterOp =
   | "EQ"
@@ -412,6 +419,8 @@ export interface PrepareSemanticSnapshotResult {
   snapshotId?: string;
   dialect?: string;
   snapshotDigest?: string;
+  policyDigest?: string | null;
+  catalogDigest?: string;
   logicalTableCount?: number;
   objectCount?: number;
   mappingCount?: number;
@@ -424,6 +433,8 @@ export interface CompileSemanticQueryRequest {
   handle: string;
   query: SemanticQuery;
   principal?: Record<string, unknown> | null;
+  compileMode?: SemanticCompileMode | null;
+  expectedPolicyDigest?: string | null;
 }
 
 export interface CompileSemanticResult {
@@ -442,6 +453,10 @@ export interface CompileSemanticResult {
   policyDecision: {
     allowed: boolean;
     violations: SemanticPolicyViolation[];
+    evaluationStatus?: SemanticPolicyEvaluationStatus;
+    policyDigest?: string | null;
+    catalogDigest?: string | null;
+    principalId?: string | null;
   };
   diagnostics: SemanticDiagnostic[];
 }
@@ -619,6 +634,15 @@ export interface SqlWardWasmInstance {
 
   /** Evict a prepared semantic snapshot handle from WASM memory. */
   evictSemanticSnapshot(request: { handle: string } | string): { evicted: boolean; handle: string };
+
+  /** Validate a versioned `TypedSchemaCatalog` (or adapt a legacy `PhysicalSchema`) and optionally check typed target write assignment. */
+  validateTypedCatalog(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Validate decoupled `(OntologyDefinition, TypedSchemaCatalog, SemanticMappingSet)` digests/references and optional v1 round-trip lowering. */
+  validateDecoupledMapping(request: Record<string, unknown> | string): Record<string, unknown>;
+
+  /** Validate and deterministically lower a typed `RelationalPlanIr` DAG into dialect SQL with IR column-level lineage. */
+  lowerRelationalPlan(request: Record<string, unknown> | string): Record<string, unknown>;
 
   /** Retrieve ranked, sensitivity-redacted semantic schema context for Text-to-SQL prompts. */
   reviewQuery(request: QueryReviewRequest): QueryReviewResult;

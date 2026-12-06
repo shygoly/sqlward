@@ -15,6 +15,8 @@ const WORKSPACE_CRATES = new Set([
   "sqlward-adapter-polyglot",
   "sqlward-policy",
   "sqlward-adapters",
+  "sqlward-semantic-core",
+  "sqlward-semantic",
   "sqlward-worker",
   "sqlward-cli",
   "sqlward-wasm",

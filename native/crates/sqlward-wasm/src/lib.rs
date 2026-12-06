@@ -47,8 +47,13 @@ use sqlward_policy::{
     WorkflowEvidenceBundleV1,
 };
 use sqlward_semantic::{
-    compile_semantic_query, prepare_semantic_snapshot, OntologySnapshot, PhysicalSchema,
-    PreparedSemanticSnapshot, SemanticQuery,
+    compile_semantic_query_with_options, prepare_semantic_snapshot, CompileMode, CompileOptions,
+    OntologySnapshot, PhysicalSchema, PreparedSemanticSnapshot, SemanticQuery,
+};
+use sqlward_semantic_core::{
+    check_target_assignment, from_legacy_v1_snapshot, lower_relational_plan, to_legacy_v1_snapshot,
+    validate_mapping_set, validate_typed_catalog, CanonicalDataType, OntologyDefinition,
+    RelationalPlanIr, SemanticMappingSet, TypedSchemaCatalog,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -557,6 +562,10 @@ struct CompileSemanticWasmReq {
     query: SemanticQuery,
     #[serde(default)]
     principal: Option<TrustedPrincipal>,
+    #[serde(default)]
+    compile_mode: Option<CompileMode>,
+    #[serde(default)]
+    expected_policy_digest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -578,6 +587,8 @@ pub fn prepare_semantic_snapshot_bounded(req_json: &str) -> Result<String, Strin
     ) {
         Ok(prepared) => {
             let summary = prepared.summary();
+            let policy_digest = prepared.policy_digest.clone();
+            let catalog_digest = prepared.catalog_digest.clone();
             let digest_prefix: String = summary.snapshot_digest.chars().take(12).collect();
             let handle = SEMANTIC_SESSIONS.with(|cell| {
                 let mut store = cell.borrow_mut();
@@ -599,6 +610,8 @@ pub fn prepare_semantic_snapshot_bounded(req_json: &str) -> Result<String, Strin
                 "snapshotId": summary.snapshot_id,
                 "dialect": summary.dialect,
                 "snapshotDigest": summary.snapshot_digest,
+                "policyDigest": policy_digest,
+                "catalogDigest": catalog_digest,
                 "logicalTableCount": summary.logical_table_count,
                 "objectCount": summary.object_count,
                 "mappingCount": summary.mapping_count,
@@ -629,10 +642,15 @@ pub fn compile_semantic_query_bounded(req_json: &str) -> Result<String, String> 
             let snapshot = store.snapshots.get(&req.handle).ok_or_else(|| {
                 "SEMANTIC_SNAPSHOT_NOT_FOUND: unknown or evicted handle".to_string()
             })?;
-            Ok(compile_semantic_query(
+            let options = CompileOptions {
+                compile_mode: req.compile_mode.unwrap_or_default(),
+                expected_policy_digest: req.expected_policy_digest.clone(),
+            };
+            Ok(compile_semantic_query_with_options(
                 snapshot,
                 &req.query,
                 req.principal.as_ref(),
+                &options,
             ))
         },
     )?;
@@ -651,6 +669,168 @@ pub fn evict_semantic_snapshot_bounded(req_json: &str) -> Result<String, String>
         store.snapshots.remove(&req.handle).is_some()
     });
     Ok(json!({ "evicted": removed, "handle": req.handle }).to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TargetAssignmentCheckWasmReq {
+    table: String,
+    column: String,
+    #[serde(default)]
+    column_quoted: bool,
+    #[serde(default)]
+    source_type: Option<CanonicalDataType>,
+    #[serde(default)]
+    source_nullable: Option<bool>,
+    #[serde(default)]
+    has_validated_cast: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ValidateTypedCatalogWasmReq {
+    #[serde(default)]
+    catalog: Option<TypedSchemaCatalog>,
+    #[serde(default)]
+    legacy_physical_schema: Option<PhysicalSchema>,
+    #[serde(default)]
+    catalog_id: Option<String>,
+    #[serde(default)]
+    dialect: Option<String>,
+    #[serde(default)]
+    assignment_check: Option<TargetAssignmentCheckWasmReq>,
+}
+
+pub fn validate_typed_catalog_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: ValidateTypedCatalogWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("validate typed catalog json: {e}"))?;
+    let catalog = if let Some(cat) = req.catalog {
+        cat
+    } else if let Some(legacy) = req.legacy_physical_schema {
+        TypedSchemaCatalog::from_legacy_physical_schema(
+            req.catalog_id.unwrap_or_else(|| "legacy-catalog".into()),
+            req.dialect.unwrap_or_else(|| "postgres".into()),
+            &legacy,
+        )
+    } else {
+        return Err("validateTypedCatalog requires `catalog` or `legacyPhysicalSchema`".into());
+    };
+    let report = validate_typed_catalog(&catalog);
+    let assignment = req.assignment_check.map(|chk| {
+        if let Some(tbl) = catalog.find_table(&chk.table) {
+            if let Some(col) = tbl.find_column(&chk.column, chk.column_quoted, &catalog.dialect) {
+                serde_json::to_value(check_target_assignment(
+                    &catalog.dialect,
+                    chk.source_type.as_ref(),
+                    chk.source_nullable,
+                    col,
+                    chk.has_validated_cast,
+                ))
+                .unwrap_or(Value::Null)
+            } else {
+                json!({
+                    "compatible": false,
+                    "typeCompatibility": "UNKNOWN_METADATA",
+                    "diagnostics": [sqlward_semantic_core::SemanticDiagnostic::error(
+                        "TARGET_COLUMN_NOT_FOUND",
+                        format!("Column `{}` not found on `{}`", chk.column, chk.table)
+                    )]
+                })
+            }
+        } else {
+            json!({
+                "compatible": false,
+                "typeCompatibility": "UNKNOWN_METADATA",
+                "diagnostics": [sqlward_semantic_core::SemanticDiagnostic::error(
+                    "TARGET_TABLE_NOT_FOUND",
+                    format!("Table `{}` not found in catalog", chk.table)
+                )]
+            })
+        }
+    });
+    Ok(json!({
+        "report": report,
+        "catalog": catalog,
+        "assignment": assignment,
+    })
+    .to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ValidateDecoupledMappingWasmReq {
+    #[serde(default)]
+    ontology: Option<OntologyDefinition>,
+    #[serde(default)]
+    catalog: Option<TypedSchemaCatalog>,
+    #[serde(default)]
+    mapping_set: Option<SemanticMappingSet>,
+    #[serde(default)]
+    legacy_snapshot: Option<OntologySnapshot>,
+    #[serde(default)]
+    legacy_physical_schema: Option<PhysicalSchema>,
+    #[serde(default)]
+    lower_to_v1: bool,
+}
+
+pub fn validate_decoupled_mapping_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: ValidateDecoupledMappingWasmReq = serde_json::from_str(req_json)
+        .map_err(|e| format!("validate decoupled mapping json: {e}"))?;
+    let (ontology, catalog, mapping_set) = if let (Some(o), Some(c), Some(m)) =
+        (req.ontology, req.catalog, req.mapping_set)
+    {
+        (o, c, m)
+    } else if let (Some(snap), Some(schema)) = (req.legacy_snapshot, req.legacy_physical_schema) {
+        from_legacy_v1_snapshot(&snap, &schema)
+    } else {
+        return Err(
+                "validateDecoupledMapping requires (ontology, catalog, mappingSet) or (legacySnapshot, legacyPhysicalSchema)"
+                    .into(),
+            );
+    };
+    let report = validate_mapping_set(&ontology, &catalog, &mapping_set);
+    let lowered_v1 = if req.lower_to_v1 {
+        match to_legacy_v1_snapshot(&ontology, &catalog, &mapping_set) {
+            Ok(v1) => Some(json!({ "ok": true, "snapshot": v1, "diagnostics": [] })),
+            Err(diags) => {
+                Some(json!({ "ok": false, "snapshot": Value::Null, "diagnostics": diags }))
+            }
+        }
+    } else {
+        None
+    };
+    Ok(json!({
+        "report": report,
+        "ontology": ontology,
+        "catalog": catalog,
+        "mappingSet": mapping_set,
+        "loweredV1": lowered_v1,
+    })
+    .to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LowerRelationalPlanWasmReq {
+    plan: RelationalPlanIr,
+    #[serde(default)]
+    catalog: Option<TypedSchemaCatalog>,
+}
+
+pub fn lower_relational_plan_bounded(req_json: &str) -> Result<String, String> {
+    if req_json.len() > MAX_WASM_INPUT_BYTES {
+        return Err("WASM_INPUT_TOO_LARGE: request exceeds 1 MiB limit".into());
+    }
+    let req: LowerRelationalPlanWasmReq =
+        serde_json::from_str(req_json).map_err(|e| format!("lower relational plan json: {e}"))?;
+    let result = lower_relational_plan(&req.plan, req.catalog.as_ref());
+    serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
 pub fn evict_policy_bounded(req_json: &str) -> Result<String, String> {
@@ -1137,6 +1317,27 @@ pub unsafe extern "C" fn sw_wasm_compile_semantic_query(ptr: *const u8, len: usi
 #[no_mangle]
 pub unsafe extern "C" fn sw_wasm_evict_semantic_snapshot(ptr: *const u8, len: usize) -> i32 {
     run_single_json(ptr, len, evict_semantic_snapshot_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_validate_typed_catalog(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, validate_typed_catalog_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_validate_decoupled_mapping(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, validate_decoupled_mapping_bounded)
+}
+
+/// # Safety
+/// `ptr` must point to `len` valid bytes in WASM linear memory.
+#[no_mangle]
+pub unsafe extern "C" fn sw_wasm_lower_relational_plan(ptr: *const u8, len: usize) -> i32 {
+    run_single_json(ptr, len, lower_relational_plan_bounded)
 }
 
 /// # Safety
