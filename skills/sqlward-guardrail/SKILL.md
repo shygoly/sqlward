@@ -6,7 +6,7 @@ description: |
 license: Apache-2.0
 metadata:
   author: shygoly
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # SqlWard Offline SQL Lineage & Security Guardrail Skill
