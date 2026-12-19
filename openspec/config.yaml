@@ -1,0 +1,11 @@
+schema: spec-driven
+context: |
+  SqlWard public Apache-2.0 offline Rust/WASM engine. No SQL execution.
+  Preserve zero Python files, existing CI, versioned contracts and fail-closed behavior.
+rules:
+  proposal:
+    - State measurable goal, scope and non-goals.
+  design:
+    - Specify evidence, unknown states, compatibility and rollback.
+  tasks:
+    - Record actual test evidence and commit SHA; require independent review and owner release approval.
